@@ -183,6 +183,13 @@ CREATE TABLE metric_hours(
 	hi        REAL NOT NULL,
 	PRIMARY KEY(metric_id, h)
 ) WITHOUT ROWID;
+`, `
+-- Push monitors are told about their service instead of checking it: a job
+-- or another service calls a secret URL, and a missing call is a failure.
+-- Only the SHA-256 of the push token is kept.
+ALTER TABLE monitors ADD COLUMN kind TEXT NOT NULL DEFAULT 'http';
+ALTER TABLE monitors ADD COLUMN push_hash BLOB;
+CREATE UNIQUE INDEX monitors_push ON monitors(push_hash) WHERE push_hash IS NOT NULL;
 `}
 
 func (db *DB) migrate() error {

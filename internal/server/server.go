@@ -67,6 +67,9 @@ func (s *Server) Handler() http.Handler {
 	h("POST /api/monitors", s.need(store.RoleWrite, s.createMonitor))
 	h("PUT /api/monitors/{id}", s.need(store.RoleWrite, s.updateMonitor))
 	h("DELETE /api/monitors/{id}", s.need(store.RoleWrite, s.deleteMonitor))
+	h("POST /api/monitors/{id}/push-token", s.need(store.RoleWrite, s.rotatePushToken))
+	h("GET /api/push/{token}", s.push)
+	h("POST /api/push/{token}", s.push)
 	h("POST /api/incidents/{id}/notes", s.need(store.RoleWrite, s.addNote))
 
 	h("GET /api/keys", s.need(store.RoleRead, s.listKeys))

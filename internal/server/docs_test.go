@@ -19,6 +19,7 @@ var internalRoutes = []string{
 	"POST /api/monitors",
 	"PUT /api/monitors/{id}",
 	"DELETE /api/monitors/{id}",
+	"POST /api/monitors/{id}/push-token",
 	"POST /api/incidents/{id}/notes",
 	"GET /api/keys",
 	"POST /api/keys",

@@ -39,6 +39,22 @@ func newAPIKey() (key, prefix string, hash []byte) {
 	return key, prefix, hashToken(key)
 }
 
+// Push tokens look like push_ followed by 32 Crockford base32 characters
+// (160 bits). They only let their holder report on one monitor, so they live
+// in the push URL; only their SHA-256 is stored.
+const (
+	pushPrefix = "push_"
+	pushLen    = len(pushPrefix) + 32
+)
+
+// newPushToken returns a fresh push token and the hash to store.
+func newPushToken() (string, []byte) {
+	b := make([]byte, 20)
+	rand.Read(b)
+	tok := pushPrefix + crockford.EncodeToString(b)
+	return tok, hashToken(tok)
+}
+
 // viewer is who is reading the monitor API: an API key, a signed-in user, or
 // (both nil) an anonymous visitor.
 type viewer struct {

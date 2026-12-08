@@ -21,7 +21,7 @@ func withMetrics(c Check, ms ...health.Metric) Check {
 func TestMetrics(t *testing.T) {
 	ctx := context.Background()
 	db := open(t)
-	m, err := db.CreateMonitor(ctx, Monitor{Name: "x", Method: "GET", URL: "http://x", Interval: 60})
+	m, err := db.CreateMonitor(ctx, Monitor{Name: "x", Method: "GET", URL: "http://x", Interval: 60}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

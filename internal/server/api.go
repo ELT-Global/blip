@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ELT-Global/blip/internal/health"
+	"github.com/ELT-Global/blip/internal/monitor"
 	"github.com/ELT-Global/blip/internal/store"
 )
 
@@ -23,6 +25,7 @@ type monitorView struct {
 	Interval  int            `json:"interval"`
 	Public    bool           `json:"public"`
 	FailAfter int            `json:"fail_after"`
+	Kind      string         `json:"kind"`
 	Health    *health.Config `json:"health,omitempty"`
 	Last      *store.Check   `json:"last"`
 	Report    *store.Report  `json:"report"`
@@ -30,7 +33,7 @@ type monitorView struct {
 }
 
 func (s *Server) view(r *http.Request, m store.Monitor, trusted bool, days int) (monitorView, error) {
-	v := monitorView{ID: m.ID, Name: m.Name, Interval: m.Interval, Public: m.Public, FailAfter: m.FailAfter}
+	v := monitorView{ID: m.ID, Name: m.Name, Interval: m.Interval, Public: m.Public, FailAfter: m.FailAfter, Kind: m.Kind}
 	if trusted {
 		v.Method, v.URL, v.Health = m.Method, m.URL, &m.Health
 	}
@@ -259,8 +262,12 @@ func (s *Server) readMonitor(w http.ResponseWriter, r *http.Request) (store.Moni
 		return m, false
 	}
 	m.Name = strings.TrimSpace(m.Name)
+	if m.Kind == "" {
+		m.Kind = store.KindHTTP
+	}
+	push := m.Kind == store.KindPush
 	m.Method = strings.ToUpper(m.Method)
-	if m.Method == "" {
+	if m.Method == "" && !push {
 		m.Method = "GET"
 	}
 	if m.FailAfter == 0 {
@@ -271,9 +278,13 @@ func (s *Server) readMonitor(w http.ResponseWriter, r *http.Request) (store.Moni
 	switch {
 	case m.Name == "" || utf8.RuneCountInString(m.Name) > 100:
 		msg = "name must be 1-100 characters"
-	case !methods[m.Method]:
+	case m.Kind != store.KindHTTP && !push:
+		msg = `kind must be "http" or "push"`
+	case push && (m.Method != "" || m.URL != ""):
+		msg = "push monitors have no method or url: their service calls blip"
+	case !push && !methods[m.Method]:
 		msg = "unsupported method"
-	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(m.URL) > 2048:
+	case !push && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(m.URL) > 2048):
 		msg = "url must be an absolute http(s) URL"
 	case m.Interval < s.minInterval || m.Interval > 86400:
 		msg = "interval must be between " + strconv.Itoa(s.minInterval) + " and 86400 seconds"
@@ -288,18 +299,91 @@ func (s *Server) readMonitor(w http.ResponseWriter, r *http.Request) (store.Moni
 	return m, false
 }
 
+// pushToken is a push monitor's token, returned only when it is issued.
+type pushToken struct {
+	PushToken string `json:"push_token,omitempty"`
+}
+
 func (s *Server) createMonitor(w http.ResponseWriter, r *http.Request) {
 	in, ok := s.readMonitor(w, r)
 	if !ok {
 		return
 	}
-	m, err := s.db.CreateMonitor(r.Context(), in)
+	var tok pushToken
+	var hash []byte
+	if in.Push() {
+		tok.PushToken, hash = newPushToken()
+	}
+	m, err := s.db.CreateMonitor(r.Context(), in, hash)
 	if err != nil {
 		failErr(w, err)
 		return
 	}
 	s.runner.Set(m.ID)
-	reply(r, w, http.StatusCreated, m)
+	reply(r, w, http.StatusCreated, struct {
+		store.Monitor
+		pushToken
+	}{m, tok})
+}
+
+// rotatePushToken issues a push monitor a new token; the old one stops
+// working at once.
+func (s *Server) rotatePushToken(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	m, err := s.db.Monitor(r.Context(), id)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	if !m.Push() {
+		fail(w, http.StatusBadRequest, "only push monitors have a push URL")
+		return
+	}
+	tok, hash := newPushToken()
+	if err := s.db.SetPushHash(r.Context(), id, hash); err != nil {
+		failErr(w, err)
+		return
+	}
+	reply(r, w, http.StatusOK, pushToken{tok})
+}
+
+// maxPushBody is the most of a push body read as a health report, matching
+// what probes read of a response.
+const maxPushBody = 64 << 10
+
+// push records a call to a push monitor's URL. Anyone holding the token may
+// push; an unknown token gets the same 404 as a malformed one.
+func (s *Server) push(w http.ResponseWriter, r *http.Request) {
+	tok := strings.ToLower(r.PathValue("token"))
+	if len(tok) != pushLen || !strings.HasPrefix(tok, pushPrefix) {
+		fail(w, http.StatusNotFound, "not found")
+		return
+	}
+	m, err := s.db.MonitorByPushHash(r.Context(), hashToken(tok))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxPushBody+1))
+	if err != nil {
+		fail(w, http.StatusBadRequest, "could not read the body")
+		return
+	}
+	ms := int(max(0, min(600_000, queryInt(r, "ms", 0))))
+	c, err := s.runner.Push(r.Context(), m, r.Header.Get("Content-Type"), body, ms)
+	if errors.Is(err, monitor.ErrTooSoon) {
+		w.Header().Set("Retry-After", "1")
+		fail(w, http.StatusTooManyRequests, "this monitor was already pushed this second; checks are kept one per second")
+		return
+	}
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "shutting down")
+		return
+	}
+	reply(r, w, http.StatusOK, c)
 }
 
 func (s *Server) updateMonitor(w http.ResponseWriter, r *http.Request) {
@@ -312,6 +396,15 @@ func (s *Server) updateMonitor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.ID = id
+	old, err := s.db.Monitor(r.Context(), id)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	if old.Kind != m.Kind {
+		fail(w, http.StatusBadRequest, "a monitor's kind can't change; create a new monitor instead")
+		return
+	}
 	if err := s.db.UpdateMonitor(r.Context(), m); err != nil {
 		failErr(w, err)
 		return

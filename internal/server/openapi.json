@@ -4,7 +4,7 @@
     "title": "blip API",
     "version": "1.0.0",
     "summary": "Read uptime, latency and incident data for your monitors.",
-    "description": "The blip API is read-only and returns JSON. It serves the same monitor data as the status page: current status, daily and hourly uptime, every raw check, and incidents with their notes.\n\nEvery endpoint works without credentials for **public** monitors. An API key adds private monitors and each monitor's method and URL.\n\n```sh\ncurl \"$BLIP_URL/api/monitors\" -H \"Authorization: Bearer $BLIP_KEY\"\n```\n\n## Authentication\n\nCreate a key in the panel under **API**, then send it as a bearer token in the `Authorization` header.\n\nKeys look like `blip_k7m2q9xd_3f8hw2c9tqzv6n1mbxr4e5ka`. The first part, `blip_k7m2q9xd`, is the key's public prefix, which the panel lists so you can tell keys apart. The rest is the secret. blip stores only a hash of it and shows it once, when the key is created or rotated.\n\n- A key sees exactly the monitors it was scoped to (or all of them), public or private.\n- An invalid, revoked, rotated or expired key gets `401`. It never falls back to public data, so a broken integration fails loudly.\n- Keys are read-only. They can't change monitors or reach the panel's own endpoints.\n- Rotating a key issues a new secret and restarts its expiry. The old secret stops working at once.\n\nRequests without an `Authorization` header see public monitors only, without their method and URL. Signed-in panel sessions see everything.\n\n## Errors\n\nErrors use standard HTTP status codes with a JSON body holding one message:\n\n```json\n{ \"error\": \"API key has expired\" }\n```\n\n- `401`: the key is malformed, unknown or expired. The response carries `WWW-Authenticate: Bearer`.\n- `404`: the monitor doesn't exist **or** the caller can't see it. The two are indistinguishable on purpose.\n- `500`: an unexpected server error. Retry with backoff.\n\n## Time and units\n\n- Timestamps are Unix seconds, UTC.\n- `ms` is latency in milliseconds.\n- `code` is the HTTP status a check received, or a negative value when no response arrived: `0` connection error, `-1` timeout, `-2` DNS failure, `-3` connection refused, `-4` TLS error, `-5` the response arrived but its health body reported failure. Statuses 200–399 count as up.\n- Hourly buckets align to UTC hours. Daily buckets start at local midnight for the `tz` offset you pass.\n- Buckets are sparse: hours and days without checks are left out.\n- Ranges are half-open: `from` is included, `to` is not.\n\n## Health bodies\n\nWhen a check's response body describes the service's health, blip reads it. It recognises the IETF `application/health+json` draft, Spring Boot Actuator, MicroProfile Health, ASP.NET Core HealthChecks, Atlassian Statuspage, Elasticsearch cluster health, one-word bodies such as `Healthy` or `Degraded`, and plain JSON with familiar field names such as `status`, `version`, `commit`, `uptime`, `started_at` and `hostname`. A monitor can also point at its own fields, or turn this off.\n\n- A body reporting **fail** marks the check down with code `-5`, even with a `200` status, and an incident names the failing components.\n- **warn** keeps the check up but marks it degraded: `Check.health` is `warn` and buckets count it in `warn`.\n- **maintenance** keeps the check up.\n- The latest body is summarised in `Monitor.report`. Callers without a key or session get only its status.\n- Numbers the body reports about its parts (the IETF draft's `observedValue`, or a component's `value`) are kept as metrics, raw for as long as raw checks and as hourly rollups for as long as the check rollups. Read them with `getMonitorMetrics` and `getMonitorMetricHours`.\n- When a check's body can't be read (a proxy's error page, say), `report` keeps the last one that could. Compare `report.t` with `last.t` to tell.\n- Changing a monitor's method, URL or health settings hides its earlier report and starts tracking afresh, so pointing at a different version field isn't logged as a deploy.\n- Version changes and process restarts become events. A new version must be seen on two checks in a row, so a rollout flapping between old and new instances logs one deploy. Start times come from a `started_at`-style field or from `uptime`, whose unit blip learns from how fast it grows. A process first seen behind a load balancer only counts as restarted if it started after the previous check.\n\n## Retention\n\nRaw checks are kept for 30 days, and hourly rollups and events for 400 days, by default. An admin can change both in the panel, so older ranges may come back shorter than requested."
+    "description": "The blip API returns JSON. It serves the same monitor data as the status page: current status, daily and hourly uptime, every raw check, metrics, and incidents with their notes. Apart from push monitors' push URLs, it is read-only.\n\nEvery endpoint works without credentials for **public** monitors. An API key adds private monitors and each monitor's method and URL.\n\n```sh\ncurl \"$BLIP_URL/api/monitors\" -H \"Authorization: Bearer $BLIP_KEY\"\n```\n\n## Authentication\n\nCreate a key in the panel under **API**, then send it as a bearer token in the `Authorization` header.\n\nKeys look like `blip_k7m2q9xd_3f8hw2c9tqzv6n1mbxr4e5ka`. The first part, `blip_k7m2q9xd`, is the key's public prefix, which the panel lists so you can tell keys apart. The rest is the secret. blip stores only a hash of it and shows it once, when the key is created or rotated.\n\n- A key sees exactly the monitors it was scoped to (or all of them), public or private.\n- An invalid, revoked, rotated or expired key gets `401`. It never falls back to public data, so a broken integration fails loudly.\n- Keys are read-only. They can't change monitors or reach the panel's own endpoints.\n- Rotating a key issues a new secret and restarts its expiry. The old secret stops working at once.\n\nRequests without an `Authorization` header see public monitors only, without their method and URL. Signed-in panel sessions see everything.\n\n## Errors\n\nErrors use standard HTTP status codes with a JSON body holding one message:\n\n```json\n{ \"error\": \"API key has expired\" }\n```\n\n- `401`: the key is malformed, unknown or expired. The response carries `WWW-Authenticate: Bearer`.\n- `404`: the monitor doesn't exist **or** the caller can't see it. The two are indistinguishable on purpose.\n- `500`: an unexpected server error. Retry with backoff.\n\n## Time and units\n\n- Timestamps are Unix seconds, UTC.\n- `ms` is latency in milliseconds.\n- `code` is the HTTP status a check received, or a negative value when no response arrived: `0` connection error, `-1` timeout, `-2` DNS failure, `-3` connection refused, `-4` TLS error, `-5` the response arrived but its health body reported failure, `-6` a push monitor's push didn't arrive in time. Statuses 200–399 count as up.\n- Hourly buckets align to UTC hours. Daily buckets start at local midnight for the `tz` offset you pass.\n- Buckets are sparse: hours and days without checks are left out.\n- Ranges are half-open: `from` is included, `to` is not.\n\n## Health bodies\n\nWhen a check's response body describes the service's health, blip reads it. It recognises the IETF `application/health+json` draft, Spring Boot Actuator, MicroProfile Health, ASP.NET Core HealthChecks, Atlassian Statuspage, Elasticsearch cluster health, one-word bodies such as `Healthy` or `Degraded`, and plain JSON with familiar field names such as `status`, `version`, `commit`, `uptime`, `started_at` and `hostname`. A monitor can also point at its own fields, or turn this off.\n\n- A body reporting **fail** marks the check down with code `-5`, even with a `200` status, and an incident names the failing components.\n- **warn** keeps the check up but marks it degraded: `Check.health` is `warn` and buckets count it in `warn`.\n- **maintenance** keeps the check up.\n- The latest body is summarised in `Monitor.report`. Callers without a key or session get only its status.\n- Numbers the body reports about its parts (the IETF draft's `observedValue`, or a component's `value`) are kept as metrics, raw for as long as raw checks and as hourly rollups for as long as the check rollups. Read them with `getMonitorMetrics` and `getMonitorMetricHours`.\n- When a check's body can't be read (a proxy's error page, say), `report` keeps the last one that could. Compare `report.t` with `last.t` to tell.\n- Changing a monitor's method, URL or health settings hides its earlier report and starts tracking afresh, so pointing at a different version field isn't logged as a deploy.\n- Version changes and process restarts become events. A new version must be seen on two checks in a row, so a rollout flapping between old and new instances logs one deploy. Start times come from a `started_at`-style field or from `uptime`, whose unit blip learns from how fast it grows. A process first seen behind a load balancer only counts as restarted if it started after the previous check.\n\n## Push monitors\n\nA push monitor is told about its service instead of checking it, for cron jobs, backups and anything blip can't reach. Its service calls its push URL, `/api/push/{token}`, at least once per interval. A push counts as a successful check unless its body says otherwise; when none arrives for the interval plus a grace of a fifth of it (at least a second), blip records a missed check with code `-6`, and another each interval until a push comes. A monitor that has never been pushed is pending, not late.\n\nChecks are kept one per second, so a second push within the same second gets `429` with `Retry-After: 1` rather than being acknowledged and dropped.\n\n## Retention\n\nRaw checks are kept for 30 days, and hourly rollups and events for 400 days, by default. An admin can change both in the panel, so older ranges may come back shorter than requested."
   },
   "servers": [
     { "url": "/", "description": "This blip instance" }
@@ -15,6 +15,7 @@
   ],
   "tags": [
     { "name": "Monitors", "description": "Monitors and their history. Every response is filtered to what the caller may see." },
+    { "name": "Push", "description": "How push monitors hear from their service. Called by your jobs and services, not by readers." },
     { "name": "Meta", "description": "This document and the service's health." }
   ],
   "paths": {
@@ -244,6 +245,119 @@
         }
       }
     },
+    "/api/push/{token}": {
+      "get": {
+        "operationId": "pushGet",
+        "tags": ["Push"],
+        "summary": "Push",
+        "description": "Records a successful run of a push monitor's service. Suits cron jobs: `curl -fsS https://blip.example.com/api/push/$TOKEN`.",
+        "security": [{}],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The push monitor's token, shown in the panel when the monitor is created or its push URL is replaced. It is the only credential, so treat the URL as a secret.",
+            "schema": { "type": "string", "pattern": "^push_[0-9a-hjkmnp-tv-z]{32}$" },
+            "example": "push_3f8hw2c9tqzv6n1mbxr4e5ka7d0g9j2m"
+          },
+          {
+            "name": "ms",
+            "in": "query",
+            "description": "How long the run or request took, in milliseconds, shown as the check's response time.",
+            "schema": { "type": "integer", "minimum": 0, "maximum": 600000, "default": 0 },
+            "example": 1840
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The check the push was recorded as.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Check" } } }
+          },
+          "404": {
+            "description": "No push monitor has this token. A malformed token gets the same answer.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "not found" }
+              }
+            }
+          },
+          "429": {
+            "description": "This monitor already has a check for the current second; checks are kept one per second. Retry after the `Retry-After` header's one second.",
+            "headers": { "Retry-After": { "schema": { "type": "integer" }, "description": "Always `1`." } },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": {
+                  "error": "this monitor was already pushed this second; checks are kept one per second"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "pushPost",
+        "tags": ["Push"],
+        "summary": "Push with a body",
+        "description": "Records a run of a push monitor's service, read from its body: send the same health body a probe would get to report failure, degradation, a version or metrics.",
+        "security": [{}],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The push monitor's token, shown in the panel when the monitor is created or its push URL is replaced. It is the only credential, so treat the URL as a secret.",
+            "schema": { "type": "string", "pattern": "^push_[0-9a-hjkmnp-tv-z]{32}$" },
+            "example": "push_3f8hw2c9tqzv6n1mbxr4e5ka7d0g9j2m"
+          },
+          {
+            "name": "ms",
+            "in": "query",
+            "description": "How long the run or request took, in milliseconds, shown as the check's response time.",
+            "schema": { "type": "integer", "minimum": 0, "maximum": 600000, "default": 0 },
+            "example": 1840
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "Optional. A health body in any format blip reads from probes, up to 64 KiB: `fail` (or `{\"status\":\"fail\"}`) records the run as down, `warn` as degraded, and versions, components and metrics are kept as from a probe.",
+          "content": {
+            "application/health+json": { "schema": { "type": "object" } },
+            "application/json": { "schema": { "type": "object" } },
+            "text/plain": { "schema": { "type": "string" }, "example": "fail" }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The check the push was recorded as.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Check" } } }
+          },
+          "404": {
+            "description": "No push monitor has this token. A malformed token gets the same answer.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": { "error": "not found" }
+              }
+            }
+          },
+          "429": {
+            "description": "This monitor already has a check for the current second; checks are kept one per second. Retry after the `Retry-After` header's one second.",
+            "headers": { "Retry-After": { "schema": { "type": "integer" }, "description": "Always `1`." } },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Error" },
+                "example": {
+                  "error": "this monitor was already pushed this second; checks are kept one per second"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/openapi.json": {
       "get": {
         "operationId": "getOpenAPI",
@@ -345,25 +459,31 @@
     "schemas": {
       "Monitor": {
         "type": "object",
-        "description": "An HTTP endpoint that blip checks on a fixed interval.",
-        "required": ["id", "name", "interval", "public", "fail_after", "last", "report", "days"],
+        "description": "An HTTP endpoint that blip checks on a fixed interval, or a push monitor that expects its service to call in on one.",
+        "required": ["id", "name", "interval", "public", "fail_after", "kind", "last", "report", "days"],
         "additionalProperties": false,
         "properties": {
           "id": { "type": "integer", "description": "Stable ID. IDs of deleted monitors are never reused.", "example": 1 },
           "name": { "type": "string", "description": "Display name.", "example": "API" },
           "method": {
             "type": "string",
-            "description": "HTTP method used for checks. Only present for API keys and signed-in users.",
+            "description": "HTTP method used for checks. Only present for HTTP monitors, and only for API keys and signed-in users.",
             "enum": ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             "example": "GET"
           },
           "url": {
             "type": "string",
             "format": "uri",
-            "description": "The URL being checked. Only present for API keys and signed-in users.",
+            "description": "The URL being checked. Only present for HTTP monitors, and only for API keys and signed-in users.",
             "example": "https://api.example.com/health"
           },
-          "interval": { "type": "integer", "description": "Seconds between checks.", "example": 60 },
+          "interval": { "type": "integer", "description": "Seconds between checks. For a push monitor, how often a push is expected.", "example": 60 },
+          "kind": {
+            "type": "string",
+            "description": "`http`: blip checks the URL. `push`: the service calls its push URL instead (see `push`), and has no method or URL.",
+            "enum": ["http", "push"],
+            "example": "http"
+          },
           "public": { "type": "boolean", "description": "Whether the monitor is listed on the public status page.", "example": true },
           "fail_after": {
             "type": "integer",
@@ -398,7 +518,7 @@
           "ms": { "type": "integer", "description": "Response time in milliseconds.", "example": 142 },
           "code": {
             "type": "integer",
-            "description": "HTTP status, or `0` connection error, `-1` timeout, `-2` DNS failure, `-3` connection refused, `-4` TLS error, `-5` health body reported failure. 200–399 is up.",
+            "description": "HTTP status, or `0` connection error, `-1` timeout, `-2` DNS failure, `-3` connection refused, `-4` TLS error, `-5` health body reported failure, `-6` no push received in time. 200–399 is up.",
             "example": 200
           },
           "health": {

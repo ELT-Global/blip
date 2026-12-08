@@ -18,12 +18,19 @@ plain HTML/CSS/JS status page and admin panel (installable as a PWA).
   component checks, version, instance and uptime are shown to signed-in users.
   Version changes and restarts are logged as events and marked on the latency
   chart. Each monitor can point at its own fields or turn this off.
+- Push monitors cover what blip can't reach or call: cron jobs, backups,
+  services on a private network. The job calls the monitor's secret push URL
+  at least once per interval (`curl -fsS https://blip.example.com/api/push/…`),
+  optionally with a health body; a missed call counts as a failed check.
+  Checks are kept one per second, so a second push in the same second gets
+  `429` with `Retry-After: 1`.
 - Numbers a health body reports about its parts, such as a queue's depth or
   memory use (the IETF draft's `observedValue`, or a component's `value`),
   are kept as metrics with history and charted for signed-in users.
 - `/panel` is the admin panel: sign in with email and an authenticator code (TOTP).
-  - **Monitors**: method, URL, frequency (10s to 24h), public/private visibility
-    and how many failed checks in a row open an incident.
+  - **Monitors**: an HTTP check (method and URL) or a push monitor, frequency
+    (10s to 24h), public/private visibility and how many failed checks in a
+    row open an incident. A push URL is shown once and can be replaced.
   - **API**: create read-only API keys, scoped to all monitors or a chosen
     few, that expire after 7 days to a year or never. The list shows when each
     key was last used; keys can be rotated or revoked at any time.
@@ -35,7 +42,8 @@ plain HTML/CSS/JS status page and admin panel (installable as a PWA).
 
 `/docs` is the API reference: a static HTML page rendered at startup from
 the embedded OpenAPI 3.1 document, which is served at `/api/openapi.json`
-for Postman, Insomnia or client generators. The API is read-only:
+for Postman, Insomnia or client generators. Apart from push URLs, the API is
+read-only:
 
 ```sh
 curl "$BLIP_URL/api/monitors" -H "Authorization: Bearer blip_k7m2q9xd_3f8hw2c9tqzv6n1mbxr4e5ka"

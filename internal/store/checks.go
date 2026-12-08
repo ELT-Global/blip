@@ -19,6 +19,8 @@ const (
 	// CodeUnhealthy is a response with a 2xx or 3xx status whose body
 	// reported that the service is failing.
 	CodeUnhealthy = -5
+	// CodeMissed is a push monitor's check when no push arrived in time.
+	CodeMissed = -6
 )
 
 // Up reports whether a stored code counts as the monitor being up.

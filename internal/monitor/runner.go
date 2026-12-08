@@ -1,6 +1,7 @@
-// Package monitor schedules HTTP checks and records their results.
+// Package monitor schedules HTTP checks, takes pushes, and records results.
 //
-// Each monitor runs in its own goroutine on a timer. Results flow through a
+// Each monitor runs in its own goroutine on a timer: an HTTP monitor's probes
+// it, and a push monitor's records a missed check when no push came in time. Results flow through a
 // single channel to one writer goroutine that batches them into SQLite
 // transactions, so probes never contend on the database.
 package monitor
@@ -25,6 +26,12 @@ import (
 	"github.com/ELT-Global/blip/internal/store"
 )
 
+// Push errors.
+var (
+	ErrStopped = errors.New("runner stopped")
+	ErrTooSoon = errors.New("already pushed this second")
+)
+
 const (
 	maxTimeout = 30 * time.Second
 	maxBody    = 64 << 10 // read at most this much so latency covers the response
@@ -41,6 +48,8 @@ type Runner struct {
 	jobs     map[int64]context.CancelFunc
 	latest   map[int64]store.Check
 	trackers map[int64]tracked
+	kicks    map[int64]chan int64 // push monitors' loops, told each push's time
+	pushedAt map[int64]int64      // second of each push monitor's last check
 	ctx      context.Context
 	wg       sync.WaitGroup
 }
@@ -72,6 +81,8 @@ func New(db *store.DB) *Runner {
 		jobs:     map[int64]context.CancelFunc{},
 		latest:   map[int64]store.Check{},
 		trackers: map[int64]tracked{},
+		kicks:    map[int64]chan int64{},
+		pushedAt: map[int64]int64{},
 	}
 }
 
@@ -133,6 +144,8 @@ func (r *Runner) Remove(id int64) {
 	}
 	delete(r.latest, id)
 	delete(r.trackers, id)
+	delete(r.kicks, id)
+	delete(r.pushedAt, id)
 }
 
 // tracker returns the monitor's health tracker, resuming from the state
@@ -175,11 +188,120 @@ func (r *Runner) startLocked(m store.Monitor, delay time.Duration) {
 	}
 	ctx, cancel := context.WithCancel(r.ctx)
 	r.jobs[m.ID] = cancel
+	delete(r.kicks, m.ID)
+	var kick chan int64
+	if m.Push() {
+		kick = make(chan int64, 1)
+		r.kicks[m.ID] = kick
+	}
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
+		if m.Push() {
+			r.awaitPushes(ctx, m, kick)
+			return
+		}
 		r.loop(ctx, m, delay)
 	}()
+}
+
+// pushGrace is how late a push may be before it counts as missed.
+func pushGrace(every time.Duration) time.Duration { return max(time.Second, every/5) }
+
+// Push records a push to monitor m: a successful check taking ms
+// milliseconds, unless its body reports otherwise. It returns the check, or
+// false once the runner has stopped.
+func (r *Runner) Push(ctx context.Context, m store.Monitor, contentType string, body []byte, ms int) (store.Check, error) {
+	at := time.Now()
+	r.mu.Lock()
+	if r.ctx == nil || r.ctx.Err() != nil {
+		r.mu.Unlock()
+		return store.Check{}, ErrStopped
+	}
+	// Checks are kept one per second; a second push in the same second
+	// would be dropped, so refuse it instead of acknowledging it.
+	if r.pushedAt[m.ID] == at.Unix() {
+		r.mu.Unlock()
+		return store.Check{}, ErrTooSoon
+	}
+	r.pushedAt[m.ID] = at.Unix()
+	// Run closes results only after wg drains, and adds to wg under r.mu.
+	r.wg.Add(1)
+	kick := r.kicks[m.ID]
+	r.mu.Unlock()
+	defer r.wg.Done()
+
+	c := store.Check{MonitorID: m.ID, T: at.Unix(), Ms: ms, Code: http.StatusOK}
+	if len(body) <= maxBody {
+		applyHealth(&c, m, r.tracker(ctx, m), at, time.Duration(ms)*time.Millisecond, contentType, body)
+	}
+	r.results <- c
+	if kick != nil {
+		// Keep only the newest push time for the loop.
+		select {
+		case <-kick:
+		default:
+		}
+		select {
+		case kick <- c.T:
+		default:
+		}
+	}
+	return c, nil
+}
+
+// claimSecond reserves second t for a push monitor's check, reporting
+// false if a push already holds it.
+func (r *Runner) claimSecond(id, t int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pushedAt[id] == t {
+		return false
+	}
+	r.pushedAt[id] = t
+	return true
+}
+
+// awaitPushes records a missed check when a push monitor goes an interval
+// plus grace without a push, and again every interval until one comes.
+// Before its first push a monitor is pending, not late.
+func (r *Runner) awaitPushes(ctx context.Context, m store.Monitor, kick <-chan int64) {
+	every := time.Duration(m.Interval) * time.Second
+	grace := pushGrace(every)
+	var due time.Time
+	if last, err := r.db.LastCheck(ctx, m.ID); err == nil {
+		due = time.Unix(last.T, 0).Add(every + grace)
+		if last.Code == store.CodeMissed {
+			due = time.Unix(last.T, 0).Add(every)
+		}
+	}
+	for {
+		var wait <-chan time.Time
+		var timer *time.Timer
+		if !due.IsZero() {
+			timer = time.NewTimer(time.Until(due))
+			wait = timer.C
+		}
+		select {
+		case <-ctx.Done():
+		case t := <-kick:
+			due = time.Unix(t, 0).Add(every + grace)
+		case <-wait:
+			// Dated now, not at the deadline: after blip itself was down, one
+			// miss is recorded rather than one per interval it slept through.
+			now := time.Now()
+			if r.claimSecond(m.ID, now.Unix()) {
+				r.results <- store.Check{MonitorID: m.ID, T: now.Unix(), Code: store.CodeMissed, Err: "No push received"}
+			}
+			due = now.Add(every)
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		if ctx.Err() != nil {
+			return
+		}
+	}
 }
 
 func (r *Runner) loop(ctx context.Context, m store.Monitor, delay time.Duration) {

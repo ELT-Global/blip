@@ -25,7 +25,7 @@ func TestSetFollowsDatabase(t *testing.T) {
 	defer target.Close()
 
 	// An hourly interval: Run's first probe is randomly delayed, so only Set probes now.
-	m, err := db.CreateMonitor(context.Background(), store.Monitor{Name: "x", Method: "GET", URL: target.URL, Interval: 3600})
+	m, err := db.CreateMonitor(context.Background(), store.Monitor{Name: "x", Method: "GET", URL: target.URL, Interval: 3600}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

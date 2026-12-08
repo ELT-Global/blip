@@ -30,7 +30,7 @@ func at(id int64, pairs ...int) []Check {
 func TestFailAfter(t *testing.T) {
 	ctx := context.Background()
 	db := open(t)
-	m, err := db.CreateMonitor(ctx, Monitor{Name: "x", Method: "GET", URL: "http://x", Interval: 60, FailAfter: 3})
+	m, err := db.CreateMonitor(ctx, Monitor{Name: "x", Method: "GET", URL: "http://x", Interval: 60, FailAfter: 3}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestFailAfter(t *testing.T) {
 func TestFailAfterDefault(t *testing.T) {
 	ctx := context.Background()
 	db := open(t)
-	m, err := db.CreateMonitor(ctx, Monitor{Name: "x", Method: "GET", URL: "http://x", Interval: 60})
+	m, err := db.CreateMonitor(ctx, Monitor{Name: "x", Method: "GET", URL: "http://x", Interval: 60}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

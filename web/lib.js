@@ -116,7 +116,7 @@ export function metricValue(v, unit = '') {
 // codeText explains a stored check code: an HTTP status, or a negative
 // value for transport failures (see store.Code*).
 export function codeText(code) {
-  return { 0: 'Connection error', '-1': 'Timeout', '-2': 'DNS failure', '-3': 'Connection refused', '-4': 'TLS error', '-5': 'Unhealthy' }[code]
+  return { 0: 'Connection error', '-1': 'Timeout', '-2': 'DNS failure', '-3': 'Connection refused', '-4': 'TLS error', '-5': 'Unhealthy', '-6': 'No push received' }[code]
     ?? 'HTTP ' + code;
 }
 export const isUp = code => code >= 200 && code < 400;

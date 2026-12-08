@@ -155,18 +155,38 @@ function monitorDialog(m, onSaved) {
   const err = errBox();
   const opts = !m || intervals.includes(m.interval) ? intervals : [...intervals, m.interval].sort((a, b) => a - b);
   const hc = m?.health || { mode: 'auto' };
+  // A monitor's kind is chosen once: an HTTP check has a URL, a push monitor a push URL.
+  const kind = h('select', { name: 'kind', disabled: !!m, onchange: e => showKind(e.target.value) },
+    h('option', { value: 'http', selected: (m?.kind || 'http') === 'http' }, 'HTTP check: blip calls a URL'),
+    h('option', { value: 'push', selected: m?.kind === 'push' }, 'Push: your job or service calls blip'));
+  const method = h('label', {}, 'Method', h('select', { name: 'method' },
+    ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map(x => h('option', { selected: (m?.method || 'GET') === x }, x))));
+  const urlInput = h('input', { name: 'url', type: 'url', required: true, value: m?.url || '', placeholder: 'https://example.com/health' });
+  const url = h('label', {}, 'URL', urlInput);
+  const freqText = h('span', {}, 'Frequency');
+  const pushNote = h('p', { class: 'muted small' }, 'blip gives you a URL to call at least once per interval. A missed call counts as a failed check; until the first call, the monitor is pending.');
+  function showKind(k) {
+    const push = k === 'push';
+    // Labels are display: grid, which beats the hidden attribute.
+    method.classList.toggle('hidden', push);
+    url.classList.toggle('hidden', push);
+    pushNote.classList.toggle('hidden', !push);
+    urlInput.required = !push;
+    fill(freqText, push ? 'Expect a call' : 'Frequency');
+  }
   const form = h('form', {},
     h('h2', {}, m ? 'Edit monitor' : 'New monitor'),
+    h('label', {}, 'Type', kind),
     h('label', {}, 'Name', h('input', { name: 'name', required: true, maxLength: 100, value: m?.name || '', placeholder: 'API' })),
     h('div', { class: 'grid' },
-      h('label', {}, 'Method', h('select', { name: 'method' },
-        ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map(x => h('option', { selected: (m?.method || 'GET') === x }, x)))),
-      h('label', {}, 'Frequency', h('select', { name: 'interval' },
+      method,
+      h('label', {}, freqText, h('select', { name: 'interval' },
         opts.map(s => h('option', { value: s, selected: (m?.interval || 60) === s }, 'every ' + fmt.interval(s))))),
       h('label', {}, 'Visibility', h('select', { name: 'public' },
         h('option', { value: '1', selected: m?.public ?? true }, 'Public'),
         h('option', { value: '0', selected: m && !m.public }, 'Private')))),
-    h('label', {}, 'URL', h('input', { name: 'url', type: 'url', required: true, value: m?.url || '', placeholder: 'https://example.com/health' })),
+    url,
+    pushNote,
     h('label', {}, 'Open an incident after', h('select', { name: 'fail_after' },
       (failAfters.includes(m?.fail_after ?? 1) ? failAfters : [...failAfters, m.fail_after].sort((a, b) => a - b)).map(n =>
         h('option', { value: n, selected: (m?.fail_after ?? 1) === n }, n === 1 ? 'the first failed check' : n + ' failed checks in a row')))),
@@ -187,15 +207,36 @@ function monitorDialog(m, onSaved) {
   submitter(form, err, async fd => {
     const health = { mode: fd.get('mode') };
     for (const [k] of paths) if (fd.get('h_' + k).trim()) health[k] = fd.get('h_' + k).trim();
-    const body = { name: fd.get('name'), method: fd.get('method'), url: fd.get('url'), interval: +fd.get('interval'), public: fd.get('public') === '1', fail_after: +fd.get('fail_after'), health };
-    await api(m ? '/monitors/' + m.id : '/monitors', { method: m ? 'PUT' : 'POST', body });
+    const k = kind.value;
+    const body = { name: fd.get('name'), kind: k, interval: +fd.get('interval'), public: fd.get('public') === '1', fail_after: +fd.get('fail_after'), health };
+    if (k === 'http') Object.assign(body, { method: fd.get('method'), url: fd.get('url') });
+    const saved = await api(m ? '/monitors/' + m.id : '/monitors', { method: m ? 'PUT' : 'POST', body });
     dlg.close();
     toast(m ? 'Monitor saved' : 'Monitor created');
     onSaved();
+    if (saved.push_token) revealPush(saved.name, saved.push_token, 'Push monitor created');
   });
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
+  showKind(kind.value);
   dlg.showModal();
+}
+
+// revealPush shows a push URL, the only time its token is ever visible.
+function revealPush(name, token, title) {
+  const url = `${location.origin}/api/push/${token}`;
+  const input = h('input', { readOnly: true, class: 'mono', value: url, 'aria-label': 'Push URL', onfocus: e => e.target.select() });
+  const dlg = h('dialog', { 'aria-label': title, class: 'reveal' },
+    h('form', { method: 'dialog' },
+      h('h2', {}, title),
+      h('p', { class: 'muted' }, `Have “${name}” call this URL at least once per interval. Copy it now: blip keeps only a hash, so it can’t be shown again, only replaced.`),
+      h('div', { class: 'invite' }, input, h('button', { type: 'button', class: 'primary', onclick: () => copy(url, input, 'Push URL') }, 'Copy')),
+      h('pre', { class: 'snippet' }, `# a successful run, optionally with how long it took\ncurl -fsS "${url}?ms=1840"\n\n# a failed run, or any health body blip can read\ncurl -fsS -d fail "${url}"`),
+      h('div', { class: 'row' }, h('a', { class: 'btn', href: '/docs#pushPost', target: '_blank' }, 'Push docs ↗'), h('button', { class: 'primary' }, 'Done'))));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  input.select();
 }
 
 async function monitors(v) {
@@ -221,12 +262,20 @@ async function monitors(v) {
       h('tbody', {}, list.map(m => h('tr', {},
         h('td', {}, h('span', { class: 'dot ' + state(m.last), title: stateText[state(m.last)] })),
         h('td', {}, h('a', { href: '/m/' + m.id }, m.name), m.report?.version && h('div', { class: 'muted sub mono' }, m.report.version)),
-        h('td', { class: 'url mono', title: m.url }, m.method + ' ' + m.url),
+        m.kind === 'push'
+          ? h('td', { class: 'muted' }, 'Push')
+          : h('td', { class: 'url mono', title: m.url }, m.method + ' ' + m.url),
         h('td', {}, fmt.interval(m.interval)),
         h('td', {}, h('span', { class: 'pill' + (m.public ? '' : ' private') }, m.public ? 'public' : 'private')),
         h('td', { class: 'muted' }, m.last ? `${isUp(m.last.code) ? fmt.ms(m.last.ms) : codeText(m.last.code)} · ${fmt.ago(m.last.t)}` : 'pending'),
         h('td', { class: 'actions' }, can('write') && [
           h('button', { onclick: () => monitorDialog(m, reload) }, 'Edit'),
+          m.kind === 'push' && h('button', {
+            onclick: async () => {
+              if (!confirm(`Replace the push URL of "${m.name}"? The current one stops working at once.`)) return;
+              await api(`/monitors/${m.id}/push-token`, { method: 'POST' }).then(r => revealPush(m.name, r.push_token, 'New push URL'), fail);
+            },
+          }, 'New push URL'),
           h('button', {
             class: 'danger', onclick: async () => {
               if (!confirm(`Delete "${m.name}" and all of its history?`)) return;
