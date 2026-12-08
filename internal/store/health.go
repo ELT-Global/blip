@@ -19,6 +19,7 @@ type Report struct {
 	Started    int64              `json:"started,omitempty"`
 	Message    string             `json:"message,omitempty"`
 	Components []health.Component `json:"components,omitempty"`
+	Metrics    []health.Metric    `json:"metrics,omitempty"`
 }
 
 // LastReport returns a monitor's latest health report, the source it was

@@ -93,6 +93,10 @@ func (db *DB) Record(ctx context.Context, checks []Check) error {
 		if err != nil {
 			return err
 		}
+		metrics, err := prepareMetrics(tx)
+		if err != nil {
+			return err
+		}
 		report, err := tx.Prepare(`
 			INSERT INTO reports(monitor_id, t, source, body, state) VALUES(?, ?, ?, ?, ?)
 			ON CONFLICT(monitor_id) DO UPDATE SET t=excluded.t, source=excluded.source, body=excluded.body, state=excluded.state
@@ -141,6 +145,11 @@ func (db *DB) Record(ctx context.Context, checks []Check) error {
 			if n, _ := res.RowsAffected(); n == 1 {
 				if _, err := hour.Exec(c.MonitorID, c.T/3600, up, warn, ms, ms); err != nil {
 					return err
+				}
+				if c.Report != nil {
+					if err := metrics.record(c.MonitorID, c.T, c.Report.Metrics); err != nil {
+						return err
+					}
 				}
 			} else {
 				var code int

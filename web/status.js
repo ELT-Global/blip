@@ -1,5 +1,5 @@
 // Public status page: the monitor list at / and monitor detail at /m/{id}.
-import { h, $, fill, api, tz, fmt, codeText, isUp, state, stateText, healthText, bars, hideTip, latencyChart, localDays, dayHours, dayKey, poll, toast, registerSW } from './lib.js';
+import { h, $, fill, api, tz, fmt, codeText, isUp, state, stateText, healthText, bars, hideTip, latencyChart, metricValue, localDays, dayHours, dayKey, poll, toast, registerSW } from './lib.js';
 
 const app = $('#app');
 let me = null;
@@ -114,10 +114,10 @@ async function detail(id, v) {
   const st = { at: { level: 'days' }, m: null, events: [], seq: 0, shown: 0, drafts: new Map() };
   const els = {
     head: h('div'), health: h('div', { class: 'slot' }), uptime: h('div', { class: 'card' }), latency: h('div', { class: 'card' }),
-    events: h('div', { class: 'slot' }), incidents: h('div', { class: 'card' }),
+    metrics: h('div', { class: 'slot' }), events: h('div', { class: 'slot' }), incidents: h('div', { class: 'card' }),
   };
   fill(app, h('a', { href: '/', 'data-link': true, class: 'muted' }, '← All monitors'),
-    els.head, els.health, els.uptime, els.latency, els.events, els.incidents);
+    els.head, els.health, els.uptime, els.latency, els.metrics, els.events, els.incidents);
 
   // A failed zoom is shown as a toast; losing the monitor (404) ends the view.
   const fail = err => err.status && err.status !== 404 ? toast(err.message, true) : failed(v, err);
@@ -136,15 +136,16 @@ async function detail(id, v) {
   }
 
   async function render(at, seq) {
-    let slots, from, to, points;
+    let slots, from, to, points, metrics;
     if (at.level === 'days') {
       to = Date.now() / 1000; from = to - 86400;
-      points = await checkPoints(id, from, to, signal);
+      [points, metrics] = await Promise.all([checkPoints(id, from, to, signal), metricSeries(id, from, to, signal)]);
       slots = daySlots(st.m.days, 90).map(s => ({ ...s, pick: () => zoom({ level: 'hours', day: s.t }) }));
     } else if (at.level === 'hours') {
       const hrs = dayHours(at.day);
       from = hrs[0]; to = hrs.at(-1) + 3600;
-      const [buckets, pts] = await Promise.all([api(`/monitors/${id}/hours?from=${from}&to=${to}`, { signal }), checkPoints(id, from, to, signal)]);
+      const [buckets, pts, ms] = await Promise.all([api(`/monitors/${id}/hours?from=${from}&to=${to}`, { signal }), checkPoints(id, from, to, signal), metricSeries(id, from, to, signal)]);
+      metrics = ms;
       const by = new Map(buckets.map(b => [b.t, b]));
       slots = hrs.map(t => {
         const b = by.get(t) || { n: 0, up: 0, warn: 0 };
@@ -154,7 +155,7 @@ async function detail(id, v) {
       points = pts.length ? pts : buckets.filter(b => b.up).map(b => ({ t: b.t + 1800, ms: b.ms, up: true, label: fmt.time(b.t) + ' (hourly mean)' }));
     } else {
       from = at.hour; to = from + 3600;
-      points = await checkPoints(id, from, to, signal);
+      [points, metrics] = await Promise.all([checkPoints(id, from, to, signal), metricSeries(id, from, to, signal)]);
       slots = points.map(p => ({ t: p.t, n: 1, up: p.up ? 1 : 0, warn: p.degr ? 1 : 0, label: p.label, detail: p.up ? fmt.ms(p.ms) + (p.degr ? ' · degraded' : '') : p.text }));
     }
     if (seq !== st.seq) return;
@@ -162,6 +163,7 @@ async function detail(id, v) {
     st.shown = seq;
     renderUptime(slots);
     renderLatency(points, from, to);
+    renderMetrics(metrics, from, to);
   }
 
   function renderHead() {
@@ -198,11 +200,29 @@ async function detail(id, v) {
         h('span', { class: 'muted' }, [r.format, healthText[r.status], 'read ' + fmt.ago(r.t)].filter(Boolean).join(' · '))),
       stale(st.m) && h('p', { class: 'muted small stale' }, 'The latest response had no readable health body, so this is the last one that did.'),
       r.message && h('p', { class: 'health-msg' }, r.message),
-      r.components?.length && h('ul', { class: 'components' }, r.components.map(c => h('li', {},
-        healthDot(c.status),
-        h('span', { class: 'cname' }, c.name),
-        c.output && h('span', { class: 'muted cout', title: c.output }, c.output),
-        h('span', { class: 'cstat' }, healthText[c.status] || c.status))))));
+      r.components?.length && h('ul', { class: 'components' }, r.components.map(c => {
+        const metric = r.metrics?.find(m => m.name === c.name);
+        return h('li', {},
+          healthDot(c.status),
+          h('span', { class: 'cname' }, c.name),
+          c.output ? h('span', { class: 'muted cout', title: c.output }, c.output) : h('span', { class: 'cout' }),
+          metric && h('span', { class: 'cval' }, metricValue(metric.value, metric.unit)),
+          h('span', { class: 'cstat' }, healthText[c.status] || c.status));
+      }))));
+  }
+
+  // renderMetrics charts the numbers health bodies reported, over the same
+  // range as the response time chart. Only signed-in viewers have any.
+  function renderMetrics(list, from, to) {
+    if (!list.length) return fill(els.metrics);
+    fill(els.metrics, h('div', { class: 'card' },
+      h('div', { class: 'section-head' }, h('h2', {}, 'Metrics'), h('span', { class: 'muted' }, 'Reported in the health body')),
+      list.map(m => h('div', { class: 'metric' },
+        h('div', { class: 'metric-head' },
+          h('span', { class: 'mname', title: m.name }, m.name),
+          h('span', { class: 'muted' }, 'latest ' + metricValue(m.points.at(-1).v, m.unit))),
+        latencyChart(m.points.map(p => ({ t: p.t, ms: p.v, up: true, label: p.label })), from, to, st.m.interval * 2.5, [],
+          { format: v => metricValue(v, m.unit), what: m.name, small: true })))));
   }
 
   function renderEvents() {
@@ -326,6 +346,18 @@ const stale = m => m.report && m.last && m.report.t < m.last.t;
 
 function fact(value, label, title) {
   return h('div', { title }, h('b', {}, value), h('span', {}, label));
+}
+
+// metricSeries loads the metrics for a chart range: raw values, or hourly
+// means once raw values have been trimmed. Public viewers get none.
+async function metricSeries(id, from, to, signal) {
+  if (!me) return [];
+  const q = `from=${Math.floor(from)}&to=${Math.ceil(to)}`;
+  const raw = await api(`/monitors/${id}/metrics?${q}`, { signal });
+  const label = t => fmt.date(t) + ' ' + fmt.timeSec(t);
+  if (raw.length || to - from <= 3600) return raw.map(m => ({ ...m, points: m.points.map(p => ({ t: p.t, v: p.v, label: label(p.t) })) }));
+  const hours = await api(`/monitors/${id}/metrics/hours?${q}`, { signal });
+  return hours.map(m => ({ name: m.name, unit: m.unit, points: m.hours.map(b => ({ t: b.t + 1800, v: b.mean, label: fmt.time(b.t) + ' (hourly mean)' })) }));
 }
 
 // checkPoints loads raw checks and shapes them for the chart and blocks.

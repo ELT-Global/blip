@@ -262,7 +262,7 @@ func TestSpecConformance(t *testing.T) {
 	path := fmt.Sprintf("/api/monitors/%d", m.ID)
 	healthBody := func(v string) string {
 		return `{"status":"pass","version":"` + v + `","hostname":"web-1","started_at":"2026-01-02T03:04:05Z",` +
-			`"message":"fine","checks":{"db":{"status":"warn","output":"slow"}}}`
+			`"message":"fine","checks":{"db":{"status":"warn","output":"slow","value":3,"unit":"ms"}}}`
 	}
 	e.respond(200, healthBody("1.0"))
 	var evs []any
@@ -341,7 +341,7 @@ func TestSpecConformance(t *testing.T) {
 		}
 	}
 
-	for _, p := range []string{"", "/hours", "/checks", "/incidents", "/events"} {
+	for _, p := range []string{"", "/hours", "/checks", "/incidents", "/events", "/metrics", "/metrics/hours"} {
 		docPath := "/api/monitors/{id}" + p
 		var body any
 		e.mustBearer(k.Key, path+p, 200, &body)

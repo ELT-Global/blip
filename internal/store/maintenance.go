@@ -65,7 +65,7 @@ type Stats struct {
 	Retained Retention   `json:"retention"`
 }
 
-var dataTables = []string{"checks", "hours", "incidents", "notes", "events", "reports", "monitors", "users", "sessions", "api_keys"}
+var dataTables = []string{"checks", "hours", "metrics", "metric_hours", "metric_names", "incidents", "notes", "events", "reports", "monitors", "users", "sessions", "api_keys"}
 
 // Stats reports database size and per-table row counts and bytes.
 func (db *DB) Stats(ctx context.Context) (Stats, error) {
@@ -118,6 +118,7 @@ type TrimResult struct {
 	Hours     int64 `json:"hours"`
 	Incidents int64 `json:"incidents"`
 	Events    int64 `json:"events"`
+	Metrics   int64 `json:"metrics"` // raw values and hourly rollups
 }
 
 // Trim applies the retention policy as of now, then returns freed pages to
@@ -160,6 +161,9 @@ func (db *DB) Trim(ctx context.Context, now time.Time) (TrimResult, error) {
 			return err
 		}
 		if err := del(hourCut, "DELETE FROM events WHERE monitor_id=? AND t<?", &res.Events); err != nil {
+			return err
+		}
+		if res.Metrics, err = trimMetrics(tx, cutoff(now, r.RawDays), hourCut); err != nil {
 			return err
 		}
 		_, err = tx.Exec("DELETE FROM sessions WHERE exp<?", now.Unix())

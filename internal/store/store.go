@@ -157,6 +157,32 @@ CREATE TABLE events(
 `, `
 -- How many checks in a row must fail before an incident opens.
 ALTER TABLE monitors ADD COLUMN fail_after INTEGER NOT NULL DEFAULT 1;
+`, `
+-- Numbers health bodies report about their parts (queue depth, pool use).
+-- Names are stored once per monitor; values are kept raw for as long as raw
+-- checks, and as hourly rollups for as long as the check rollups.
+CREATE TABLE metric_names(
+	id         INTEGER PRIMARY KEY,
+	monitor_id INTEGER NOT NULL REFERENCES monitors ON DELETE CASCADE,
+	name       TEXT NOT NULL,
+	unit       TEXT NOT NULL,
+	UNIQUE(monitor_id, name)
+);
+CREATE TABLE metrics(
+	metric_id INTEGER NOT NULL REFERENCES metric_names ON DELETE CASCADE,
+	t         INTEGER NOT NULL,
+	v         REAL NOT NULL,
+	PRIMARY KEY(metric_id, t)
+) WITHOUT ROWID;
+CREATE TABLE metric_hours(
+	metric_id INTEGER NOT NULL REFERENCES metric_names ON DELETE CASCADE,
+	h         INTEGER NOT NULL,
+	n         INTEGER NOT NULL,
+	total     REAL NOT NULL,
+	lo        REAL NOT NULL,
+	hi        REAL NOT NULL,
+	PRIMARY KEY(metric_id, h)
+) WITHOUT ROWID;
 `}
 
 func (db *DB) migrate() error {

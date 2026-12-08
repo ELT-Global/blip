@@ -73,6 +73,15 @@ type Component struct {
 	Output string `json:"output,omitempty"`
 }
 
+// Metric is a number a health body reported about one of its parts, such as
+// a queue's depth or a pool's use: the IETF draft's observedValue, or a
+// component's own value. Unit is as the body gave it, and may be empty.
+type Metric struct {
+	Name  string  `json:"name"`
+	Value float64 `json:"value"`
+	Unit  string  `json:"unit,omitempty"`
+}
+
 // Report is what one health body said. Started is a Unix time taken from an
 // absolute field; Uptime is the raw uptime value, in UptimeUnit units per
 // second (0 when the unit is unknown and must be learned from later checks).
@@ -88,6 +97,7 @@ type Report struct {
 	Uptime     float64
 	UptimeUnit float64
 	Components []Component
+	Metrics    []Metric
 }
 
 // Label is how a report's release is shown: the version, the short commit,

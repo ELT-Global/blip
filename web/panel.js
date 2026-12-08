@@ -327,7 +327,7 @@ async function settings(v) {
       if (!form.reportValidity()) return;
       await save(); // trim what the form shows, saved or not
       const r = await api('/db/trim', { method: 'POST' });
-      toast(`Removed ${r.checks} checks, ${r.hours} hourly rollups, ${r.incidents} incidents`);
+      toast(`Removed ${r.checks} checks, ${r.hours} hourly rollups, ${r.incidents} incidents, ${r.metrics} metric values`);
       await load();
     }),
   }, 'Trim now');

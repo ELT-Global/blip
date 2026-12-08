@@ -16,6 +16,7 @@ const (
 	maxComponents = 50
 	maxName       = 100
 	maxText       = 300
+	maxUnit       = 20
 )
 
 // words maps status words, normalised to lower snake case, to a Status.
@@ -114,6 +115,7 @@ func detect(r *Report, contentType string, root map[string]any) {
 					c.Name = ""
 					break
 				}
+				addMetric(r, k, o)
 				c.Status = worse(c.Status, word(str(o["status"])))
 				if c.Output == "" {
 					c.Output = text(o["output"])
@@ -380,6 +382,7 @@ func objComponents(r *Report, m map[string]any) {
 		}
 		if o, ok := m[k].(map[string]any); ok {
 			c.Output = componentOutput(o)
+			addMetric(r, c.Name, o)
 		}
 		addComponent(r, c)
 	}
@@ -398,6 +401,7 @@ func listComponents(r *Report, list []any) {
 			continue
 		}
 		c.Output = componentOutput(o)
+		addMetric(r, c.Name, o)
 		addComponent(r, c)
 	}
 }
@@ -409,6 +413,28 @@ func componentOutput(o map[string]any) string {
 		}
 	}
 	return ""
+}
+
+// addMetric records the number a component reports about itself, as the
+// IETF draft's observedValue or a plain value, unless name already has one
+// (the draft allows several entries per check, one per instance, say).
+func addMetric(r *Report, name string, o map[string]any) {
+	v, ok := number(o["observedValue"])
+	unit := str(o["observedUnit"])
+	if !ok {
+		v, ok = number(o["value"])
+		unit = str(o["unit"])
+	}
+	if !ok || len(r.Metrics) >= maxComponents {
+		return
+	}
+	name = clip(name, maxName)
+	for _, m := range r.Metrics {
+		if m.Name == name {
+			return
+		}
+	}
+	r.Metrics = append(r.Metrics, Metric{Name: name, Value: v, Unit: clip(unit, maxUnit)})
 }
 
 func addComponent(r *Report, c Component) {
@@ -507,6 +533,17 @@ func clip(s string, n int) string {
 		n--
 	}
 	return s[:n] + "…"
+}
+
+// number reads a JSON number, negative ones included. Strings are left
+// alone: a "15.2" is more likely a version than a measurement.
+func number(v any) (float64, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	f, err := n.Float64()
+	return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
 func num(v any) (float64, bool) {

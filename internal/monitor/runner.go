@@ -254,7 +254,7 @@ func applyHealth(c *store.Check, m store.Monitor, tr *health.Tracker, at time.Ti
 	c.Health = rep.Status
 	c.Report = &store.Report{
 		T: c.T, Format: rep.Format, Status: rep.Status, Version: rep.Label(), Instance: rep.Instance,
-		Started: started, Message: rep.Message, Components: rep.Components,
+		Started: started, Message: rep.Message, Components: rep.Components, Metrics: rep.Metrics,
 	}
 	c.Source, c.State, c.Events = m.Source(), state, events
 	// Causes are shown on public status pages, so they name components but

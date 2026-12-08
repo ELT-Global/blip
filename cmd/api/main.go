@@ -119,7 +119,7 @@ func maintain(ctx context.Context, db *store.DB) {
 		if res, err := db.Trim(ctx, time.Now()); err != nil {
 			slog.Error("trim", "err", err)
 		} else if res != (store.TrimResult{}) {
-			slog.Info("trimmed", "checks", res.Checks, "hours", res.Hours, "incidents", res.Incidents)
+			slog.Info("trimmed", "checks", res.Checks, "hours", res.Hours, "incidents", res.Incidents, "metrics", res.Metrics)
 		}
 		select {
 		case <-ctx.Done():

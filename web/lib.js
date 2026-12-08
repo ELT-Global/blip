@@ -105,6 +105,14 @@ export const fmt = {
   },
 };
 
+// metricValue shows a metric's value with its unit, as the health body named it.
+const num = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+export function metricValue(v, unit = '') {
+  if (unit === 'ms') return fmt.ms(v);
+  if (unit === 'percent' || unit === '%') return num.format(v) + '%';
+  return unit ? num.format(v) + ' ' + unit : num.format(v);
+}
+
 // codeText explains a stored check code: an HTTP status, or a negative
 // value for transport failures (see store.Code*).
 export function codeText(code) {
@@ -209,8 +217,10 @@ function niceMax(v) {
 // latencyChart plots points [{t, ms, up}] across [from, to). Missing data
 // (a gap well beyond both the usual spacing and minGap seconds) breaks the
 // line; failed checks are marked along the baseline, and marks [{t, kind,
-// label}] (deploys and restarts) as vertical rules.
-export function latencyChart(points, from, to, minGap, marks = []) {
+// label}] (deploys and restarts) as vertical rules. opts.format and opts.what
+// let it plot other values, such as a metric's, with opts.small for a short chart.
+export function latencyChart(points, from, to, minGap, marks = [], opts = {}) {
+  const { format = fmt.ms, what = 'Response time', small = false } = opts;
   if (!points.length) return h('div', { class: 'empty' }, 'No checks in this range yet.');
   const ok = points.filter(p => p.up);
   const steps = ok.slice(1).map((p, i) => p.t - ok[i].t).sort((a, b) => a - b);
@@ -218,8 +228,10 @@ export function latencyChart(points, from, to, minGap, marks = []) {
   const sorted = ok.map(p => p.ms).sort((a, b) => a - b);
   // Scale to the 99th percentile so one slow outlier doesn't flatten the line.
   const top = niceMax(sorted[Math.floor((sorted.length - 1) * 0.99)] || 0);
+  // Metrics can go below zero; latency never does, so its floor stays at 0.
+  const low = Math.min(0, sorted[0] ?? 0);
   const x = t => (t - from) / (to - from) * W;
-  const y = ms => H - Math.min(ms, top) / top * (H - 8);
+  const y = ms => H - (Math.max(low, Math.min(ms, top)) - low) / (top - low) * (H - 8);
 
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' });
   const g = s('g', { class: 'grid' });
@@ -251,12 +263,12 @@ export function latencyChart(points, from, to, minGap, marks = []) {
   svg.append(cross);
 
   const wrap = h('div', {
-    class: 'chart', role: 'img',
-    'aria-label': `Response time: ${points.length} checks, ${points.length - ok.length} failed` +
-      (ok.length ? `, ${fmt.ms(sorted[0])} to ${fmt.ms(sorted.at(-1))}` : '') +
+    class: 'chart' + (small ? ' small' : ''), role: 'img',
+    'aria-label': `${what}: ${points.length} checks, ${points.length - ok.length} failed` +
+      (ok.length ? `, ${format(sorted[0])} to ${format(sorted.at(-1))}` : '') +
       (marks.length ? `, ${marks.length} deploys or restarts` : ''),
   });
-  wrap.append(svg, h('div', { class: 'yaxis' }, fmt.ms(top)));
+  wrap.append(svg, h('div', { class: 'yaxis' }, format(top)));
   // Nearest point by binary search on time.
   wrap.addEventListener('pointermove', e => {
     const r = wrap.getBoundingClientRect();
@@ -271,7 +283,7 @@ export function latencyChart(points, from, to, minGap, marks = []) {
     const at = m ? m.t : p.t;
     cross.setAttribute('x1', x(at)); cross.setAttribute('x2', x(at));
     cross.classList.remove('hidden');
-    showTip(e.clientX, e.clientY, m ? m.label : `${p.label} · ${p.up ? fmt.ms(p.ms) : p.text}`);
+    showTip(e.clientX, e.clientY, m ? m.label : `${p.label} · ${p.up ? format(p.ms) : p.text}`);
   });
   wrap.addEventListener('pointerleave', () => { cross.classList.add('hidden'); hideTip(); });
   return wrap;

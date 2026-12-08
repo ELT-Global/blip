@@ -4,7 +4,7 @@
     "title": "blip API",
     "version": "1.0.0",
     "summary": "Read uptime, latency and incident data for your monitors.",
-    "description": "The blip API is read-only and returns JSON. It serves the same monitor data as the status page: current status, daily and hourly uptime, every raw check, and incidents with their notes.\n\nEvery endpoint works without credentials for **public** monitors. An API key adds private monitors and each monitor's method and URL.\n\n```sh\ncurl \"$BLIP_URL/api/monitors\" -H \"Authorization: Bearer $BLIP_KEY\"\n```\n\n## Authentication\n\nCreate a key in the panel under **API**, then send it as a bearer token in the `Authorization` header.\n\nKeys look like `blip_k7m2q9xd_3f8hw2c9tqzv6n1mbxr4e5ka`. The first part, `blip_k7m2q9xd`, is the key's public prefix, which the panel lists so you can tell keys apart. The rest is the secret. blip stores only a hash of it and shows it once, when the key is created or rotated.\n\n- A key sees exactly the monitors it was scoped to (or all of them), public or private.\n- An invalid, revoked, rotated or expired key gets `401`. It never falls back to public data, so a broken integration fails loudly.\n- Keys are read-only. They can't change monitors or reach the panel's own endpoints.\n- Rotating a key issues a new secret and restarts its expiry. The old secret stops working at once.\n\nRequests without an `Authorization` header see public monitors only, without their method and URL. Signed-in panel sessions see everything.\n\n## Errors\n\nErrors use standard HTTP status codes with a JSON body holding one message:\n\n```json\n{ \"error\": \"API key has expired\" }\n```\n\n- `401`: the key is malformed, unknown or expired. The response carries `WWW-Authenticate: Bearer`.\n- `404`: the monitor doesn't exist **or** the caller can't see it. The two are indistinguishable on purpose.\n- `500`: an unexpected server error. Retry with backoff.\n\n## Time and units\n\n- Timestamps are Unix seconds, UTC.\n- `ms` is latency in milliseconds.\n- `code` is the HTTP status a check received, or a negative value when no response arrived: `0` connection error, `-1` timeout, `-2` DNS failure, `-3` connection refused, `-4` TLS error, `-5` the response arrived but its health body reported failure. Statuses 200–399 count as up.\n- Hourly buckets align to UTC hours. Daily buckets start at local midnight for the `tz` offset you pass.\n- Buckets are sparse: hours and days without checks are left out.\n- Ranges are half-open: `from` is included, `to` is not.\n\n## Health bodies\n\nWhen a check's response body describes the service's health, blip reads it. It recognises the IETF `application/health+json` draft, Spring Boot Actuator, MicroProfile Health, ASP.NET Core HealthChecks, Atlassian Statuspage, Elasticsearch cluster health, one-word bodies such as `Healthy` or `Degraded`, and plain JSON with familiar field names such as `status`, `version`, `commit`, `uptime`, `started_at` and `hostname`. A monitor can also point at its own fields, or turn this off.\n\n- A body reporting **fail** marks the check down with code `-5`, even with a `200` status, and an incident names the failing components.\n- **warn** keeps the check up but marks it degraded: `Check.health` is `warn` and buckets count it in `warn`.\n- **maintenance** keeps the check up.\n- The latest body is summarised in `Monitor.report`. Callers without a key or session get only its status.\n- When a check's body can't be read (a proxy's error page, say), `report` keeps the last one that could. Compare `report.t` with `last.t` to tell.\n- Changing a monitor's method, URL or health settings hides its earlier report and starts tracking afresh, so pointing at a different version field isn't logged as a deploy.\n- Version changes and process restarts become events. A new version must be seen on two checks in a row, so a rollout flapping between old and new instances logs one deploy. Start times come from a `started_at`-style field or from `uptime`, whose unit blip learns from how fast it grows. A process first seen behind a load balancer only counts as restarted if it started after the previous check.\n\n## Retention\n\nRaw checks are kept for 30 days, and hourly rollups and events for 400 days, by default. An admin can change both in the panel, so older ranges may come back shorter than requested."
+    "description": "The blip API is read-only and returns JSON. It serves the same monitor data as the status page: current status, daily and hourly uptime, every raw check, and incidents with their notes.\n\nEvery endpoint works without credentials for **public** monitors. An API key adds private monitors and each monitor's method and URL.\n\n```sh\ncurl \"$BLIP_URL/api/monitors\" -H \"Authorization: Bearer $BLIP_KEY\"\n```\n\n## Authentication\n\nCreate a key in the panel under **API**, then send it as a bearer token in the `Authorization` header.\n\nKeys look like `blip_k7m2q9xd_3f8hw2c9tqzv6n1mbxr4e5ka`. The first part, `blip_k7m2q9xd`, is the key's public prefix, which the panel lists so you can tell keys apart. The rest is the secret. blip stores only a hash of it and shows it once, when the key is created or rotated.\n\n- A key sees exactly the monitors it was scoped to (or all of them), public or private.\n- An invalid, revoked, rotated or expired key gets `401`. It never falls back to public data, so a broken integration fails loudly.\n- Keys are read-only. They can't change monitors or reach the panel's own endpoints.\n- Rotating a key issues a new secret and restarts its expiry. The old secret stops working at once.\n\nRequests without an `Authorization` header see public monitors only, without their method and URL. Signed-in panel sessions see everything.\n\n## Errors\n\nErrors use standard HTTP status codes with a JSON body holding one message:\n\n```json\n{ \"error\": \"API key has expired\" }\n```\n\n- `401`: the key is malformed, unknown or expired. The response carries `WWW-Authenticate: Bearer`.\n- `404`: the monitor doesn't exist **or** the caller can't see it. The two are indistinguishable on purpose.\n- `500`: an unexpected server error. Retry with backoff.\n\n## Time and units\n\n- Timestamps are Unix seconds, UTC.\n- `ms` is latency in milliseconds.\n- `code` is the HTTP status a check received, or a negative value when no response arrived: `0` connection error, `-1` timeout, `-2` DNS failure, `-3` connection refused, `-4` TLS error, `-5` the response arrived but its health body reported failure. Statuses 200–399 count as up.\n- Hourly buckets align to UTC hours. Daily buckets start at local midnight for the `tz` offset you pass.\n- Buckets are sparse: hours and days without checks are left out.\n- Ranges are half-open: `from` is included, `to` is not.\n\n## Health bodies\n\nWhen a check's response body describes the service's health, blip reads it. It recognises the IETF `application/health+json` draft, Spring Boot Actuator, MicroProfile Health, ASP.NET Core HealthChecks, Atlassian Statuspage, Elasticsearch cluster health, one-word bodies such as `Healthy` or `Degraded`, and plain JSON with familiar field names such as `status`, `version`, `commit`, `uptime`, `started_at` and `hostname`. A monitor can also point at its own fields, or turn this off.\n\n- A body reporting **fail** marks the check down with code `-5`, even with a `200` status, and an incident names the failing components.\n- **warn** keeps the check up but marks it degraded: `Check.health` is `warn` and buckets count it in `warn`.\n- **maintenance** keeps the check up.\n- The latest body is summarised in `Monitor.report`. Callers without a key or session get only its status.\n- Numbers the body reports about its parts (the IETF draft's `observedValue`, or a component's `value`) are kept as metrics, raw for as long as raw checks and as hourly rollups for as long as the check rollups. Read them with `getMonitorMetrics` and `getMonitorMetricHours`.\n- When a check's body can't be read (a proxy's error page, say), `report` keeps the last one that could. Compare `report.t` with `last.t` to tell.\n- Changing a monitor's method, URL or health settings hides its earlier report and starts tracking afresh, so pointing at a different version field isn't logged as a deploy.\n- Version changes and process restarts become events. A new version must be seen on two checks in a row, so a rollout flapping between old and new instances logs one deploy. Start times come from a `started_at`-style field or from `uptime`, whose unit blip learns from how fast it grows. A process first seen behind a load balancer only counts as restarted if it started after the previous check.\n\n## Retention\n\nRaw checks are kept for 30 days, and hourly rollups and events for 400 days, by default. An admin can change both in the panel, so older ranges may come back shorter than requested."
   },
   "servers": [
     { "url": "/", "description": "This blip instance" }
@@ -192,6 +192,58 @@
         }
       }
     },
+    "/api/monitors/{id}/metrics": {
+      "get": {
+        "operationId": "getMonitorMetrics",
+        "tags": ["Monitors"],
+        "summary": "Metrics",
+        "description": "Returns the numbers the monitor's health bodies reported about their parts, such as a queue's depth or a pool's use, one series per name, values oldest first. They come from the IETF draft's `observedValue` and `observedUnit`, or a component's own `value` and `unit`. A span longer than 7 days is shortened by moving `from` forward, and each series holds up to 20,000 values; to page, repeat with `from` set to one second after the last value's `t`. Metrics describe a service's internals, so callers without a key or session get an empty array.",
+        "parameters": [
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/metric" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Series with at least one value in the range, by name.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/MetricSeries" } }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/monitors/{id}/metrics/hours": {
+      "get": {
+        "operationId": "getMonitorMetricHours",
+        "tags": ["Monitors"],
+        "summary": "Hourly metrics",
+        "description": "Returns each metric's hourly count, mean, minimum and maximum, oldest first. Hourly rollups are kept as long as the check rollups, so this is the way to read metrics older than the raw retention window. A span longer than 31 days is shortened by moving `from` forward. Callers without a key or session get an empty array.",
+        "parameters": [
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/metric" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Series with at least one hour in the range, by name.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/MetricHourSeries" } }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
     "/api/openapi.json": {
       "get": {
         "operationId": "getOpenAPI",
@@ -254,6 +306,13 @@
         "description": "Start of the range, Unix seconds (inclusive). Defaults to one day before `to`.",
         "schema": { "type": "integer" },
         "example": 1764201600
+      },
+      "metric": {
+        "name": "name",
+        "in": "query",
+        "description": "Only the metric with this name. Leave it out for all of them.",
+        "schema": { "type": "string" },
+        "example": "reads:queued"
       },
       "to": {
         "name": "to",
@@ -399,6 +458,71 @@
             "type": "array",
             "description": "Dependencies the body reported on, such as databases and caches.",
             "items": { "$ref": "#/components/schemas/Component" }
+          },
+          "metrics": {
+            "type": "array",
+            "description": "Numbers the body reported about its parts. Their history is under `getMonitorMetrics`.",
+            "items": { "$ref": "#/components/schemas/Metric" }
+          }
+        }
+      },
+      "Metric": {
+        "type": "object",
+        "description": "A number a health body reported about one of its parts.",
+        "required": ["name", "value"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "description": "The check or component it belongs to, as the body named it.", "example": "reads:queued" },
+          "value": { "type": "number", "example": 3 },
+          "unit": { "type": "string", "description": "The unit as the body gave it. Left out when it gave none.", "example": "ms" }
+        }
+      },
+      "MetricSeries": {
+        "type": "object",
+        "description": "One metric's raw values over a time range.",
+        "required": ["name", "unit", "points"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "example": "reads:queued" },
+          "unit": { "type": "string", "description": "The latest unit reported, or empty.", "example": "" },
+          "points": {
+            "type": "array",
+            "description": "Values, oldest first.",
+            "items": {
+              "type": "object",
+              "required": ["t", "v"],
+              "additionalProperties": false,
+              "properties": {
+                "t": { "type": "integer", "description": "When the check that reported it ran, Unix seconds.", "example": 1764287940 },
+                "v": { "type": "number", "description": "The value.", "example": 3 }
+              }
+            }
+          }
+        }
+      },
+      "MetricHourSeries": {
+        "type": "object",
+        "description": "One metric's hourly rollups over a time range.",
+        "required": ["name", "unit", "hours"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "example": "reads:queued" },
+          "unit": { "type": "string", "description": "The latest unit reported, or empty.", "example": "" },
+          "hours": {
+            "type": "array",
+            "description": "Hours with at least one value, oldest first.",
+            "items": {
+              "type": "object",
+              "required": ["t", "n", "mean", "min", "max"],
+              "additionalProperties": false,
+              "properties": {
+                "t": { "type": "integer", "description": "Start of the hour, Unix seconds.", "example": 1764284400 },
+                "n": { "type": "integer", "description": "How many values were reported.", "example": 60 },
+                "mean": { "type": "number", "example": 1.4 },
+                "min": { "type": "number", "example": 0 },
+                "max": { "type": "number", "example": 7 }
+              }
+            }
           }
         }
       },

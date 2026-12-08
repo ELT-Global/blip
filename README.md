@@ -18,6 +18,9 @@ plain HTML/CSS/JS status page and admin panel (installable as a PWA).
   component checks, version, instance and uptime are shown to signed-in users.
   Version changes and restarts are logged as events and marked on the latency
   chart. Each monitor can point at its own fields or turn this off.
+- Numbers a health body reports about its parts, such as a queue's depth or
+  memory use (the IETF draft's `observedValue`, or a component's `value`),
+  are kept as metrics with history and charted for signed-in users.
 - `/panel` is the admin panel: sign in with email and an authenticator code (TOTP).
   - **Monitors**: method, URL, frequency (10s to 24h), public/private visibility
     and how many failed checks in a row open an incident.
@@ -85,7 +88,9 @@ account's sign-in until the window ends.
 Checks are stored as `(monitor, time, latency, status)` in a `WITHOUT ROWID`
 table, roughly 20 bytes each on disk, and every check is also added to an hourly
 rollup. By default raw checks are kept for 30 days and rollups for 400, so
-history older than 30 days is quantized to hourly resolution. Resolved
+history older than 30 days is quantized to hourly resolution. Metrics follow the
+same rules: raw values `(metric, time, value)` live as long as raw checks, and
+hourly count, mean, minimum and maximum as long as the check rollups. Resolved
 incidents are deleted along with the rollups for their time. Trimming runs
 hourly; adjust the limits under **Settings**.
 

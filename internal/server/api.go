@@ -189,6 +189,48 @@ func (s *Server) monitorEvents(w http.ResponseWriter, r *http.Request) {
 	reply(r, w, http.StatusOK, es)
 }
 
+// maxPoints caps each metric's raw values in one response, as maxChecks
+// caps checks.
+const maxPoints = 20_000
+
+// monitorMetrics returns raw metric values. Metrics describe a service's
+// internals, so, like report components, they go to trusted callers only.
+func (s *Server) monitorMetrics(w http.ResponseWriter, r *http.Request) {
+	m, who, ok := s.visible(w, r)
+	if !ok {
+		return
+	}
+	if !who.trusted() {
+		reply(r, w, http.StatusOK, []store.Series{})
+		return
+	}
+	from, to := timeRange(r, 7*24*time.Hour)
+	ss, err := s.db.Metrics(r.Context(), m.ID, from, to, maxPoints, r.URL.Query().Get("name"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	reply(r, w, http.StatusOK, ss)
+}
+
+func (s *Server) monitorMetricHours(w http.ResponseWriter, r *http.Request) {
+	m, who, ok := s.visible(w, r)
+	if !ok {
+		return
+	}
+	if !who.trusted() {
+		reply(r, w, http.StatusOK, []store.Series{})
+		return
+	}
+	from, to := timeRange(r, 31*24*time.Hour)
+	ss, err := s.db.MetricHours(r.Context(), m.ID, from, to, r.URL.Query().Get("name"))
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	reply(r, w, http.StatusOK, ss)
+}
+
 func (s *Server) monitorIncidents(w http.ResponseWriter, r *http.Request) {
 	m, who, ok := s.visible(w, r)
 	if !ok {

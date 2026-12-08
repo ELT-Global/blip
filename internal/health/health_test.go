@@ -22,7 +22,8 @@ func TestParseFormats(t *testing.T) {
 				"checks":{"cassandra:responseTime":[{"componentType":"datastore","observedValue":250,"status":"warn","output":"250ms"}],
 				"uptime":[{"componentType":"system","observedValue":1209600.245,"observedUnit":"s","status":"pass"}]}}`,
 			want: Report{Format: "IETF health+json", Status: Warn, Version: "1.2.2", Message: "slow db", HasUptime: true,
-				Uptime: 1209600.245, UptimeUnit: 1, Components: []Component{{"cassandra:responseTime", Warn, "250ms"}}},
+				Uptime: 1209600.245, UptimeUnit: 1, Components: []Component{{"cassandra:responseTime", Warn, "250ms"}},
+				Metrics: []Metric{{"cassandra:responseTime", 250, ""}}},
 		},
 		{
 			name: "Spring Boot Actuator",
@@ -115,6 +116,54 @@ func TestParseFormats(t *testing.T) {
 }
 
 func equal(a, b Report) bool { return reflect.DeepEqual(a, b) }
+
+// Numbers a body reports about its parts become metrics: the IETF draft's
+// observedValue, or a component's own value. Uptime is not a metric, and
+// neither is anything that isn't a finite number.
+func TestParseMetrics(t *testing.T) {
+	for _, tc := range []struct {
+		name, ctype, body string
+		want              []Metric
+	}{
+		{
+			name:  "IETF observed values",
+			ctype: "application/health+json",
+			body: `{"status":"warn","checks":{
+				"reads:queued":[{"status":"warn","observedValue":5,"output":"5 waiting"}],
+				"reads:duration":[{"status":"pass","observedValue":null,"observedUnit":"ms"}],
+				"memory:utilization":[{"status":"pass","observedValue":42.5,"observedUnit":"percent"}],
+				"clock:offset":[{"status":"pass","observedValue":-3.5,"observedUnit":"ms"}],
+				"cache:hits":[{"observedValue":7},{"observedValue":9}],
+				"db:version":[{"status":"pass","observedValue":"15.2"}],
+				"uptime":[{"status":"pass","observedValue":3600,"observedUnit":"s"}]}}`,
+			want: []Metric{{"cache:hits", 7, ""}, {"clock:offset", -3.5, "ms"}, {"memory:utilization", 42.5, "percent"}, {"reads:queued", 5, ""}},
+		},
+		{
+			name: "component values in plain JSON",
+			body: `{"status":"ok","checks":{"queue":{"status":"ok","value":12,"unit":"jobs"},"db":{"status":"ok"}}}`,
+			want: []Metric{{"queue", 12, "jobs"}},
+		},
+		{
+			name: "list components with observed values",
+			body: `{"status":"UP","checks":[{"name":"pool","status":"UP","observedValue":0.8,"observedUnit":"ratio"}]}`,
+			want: []Metric{{"pool", 0.8, "ratio"}},
+		},
+		{
+			name: "no numbers",
+			body: `{"status":"UP","components":{"db":{"status":"UP","details":{"free":100}}}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := Parse(tc.ctype, []byte(tc.body), Config{})
+			if !ok {
+				t.Fatal("not recognised")
+			}
+			if !reflect.DeepEqual(got.Metrics, tc.want) {
+				t.Errorf("metrics = %+v, want %+v", got.Metrics, tc.want)
+			}
+		})
+	}
+}
 
 func TestParseIgnores(t *testing.T) {
 	for _, body := range []string{
