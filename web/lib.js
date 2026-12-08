@@ -56,7 +56,8 @@ export function toast(msg, bad = false) {
   el.textContent = msg;
   el.className = 'show' + (bad ? ' bad' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.className = '', 2600);
+  // long messages (and errors) stay up long enough to read
+  toastTimer = setTimeout(() => el.className = '', Math.min(8000, Math.max(2600, msg.length * 70)));
 }
 
 // --- formatting ---
@@ -214,6 +215,18 @@ function niceMax(v) {
   return [1, 2, 2.5, 5, 10].map(m => m * p).find(m => m >= v * 1.1) ?? 10 * p;
 }
 
+// thin averages points into n equal time columns, keeping empty columns empty.
+function thin(pts, from, to, n) {
+  const sums = new Map();
+  for (const p of pts) {
+    const i = Math.min(n - 1, Math.max(0, Math.floor((p.t - from) / (to - from) * n)));
+    const c = sums.get(i) || { t: 0, ms: 0, k: 0 };
+    c.t += p.t; c.ms += p.ms; c.k++;
+    sums.set(i, c);
+  }
+  return [...sums.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => ({ t: c.t / c.k, ms: c.ms / c.k }));
+}
+
 // latencyChart plots points [{t, ms, up}] across [from, to). Missing data
 // (a gap well beyond both the usual spacing and minGap seconds) breaks the
 // line; failed checks are marked along the baseline, and marks [{t, kind,
@@ -224,8 +237,13 @@ export function latencyChart(points, from, to, minGap, marks = [], opts = {}) {
   if (!points.length) return h('div', { class: 'empty' }, 'No checks in this range yet.');
   const ok = points.filter(p => p.up);
   const steps = ok.slice(1).map((p, i) => p.t - ok[i].t).sort((a, b) => a - b);
-  const gap = Math.max(minGap, 3 * (steps[steps.length >> 1] || 0));
+  let gap = Math.max(minGap, 3 * (steps[steps.length >> 1] || 0));
   const sorted = ok.map(p => p.ms).sort((a, b) => a - b);
+  // Dense series on a narrow screen smear into a solid blob: plot per-column
+  // means once there are more points than the chart has pixels to show them.
+  const cols = Math.max(40, Math.floor(Math.min(innerWidth - 64, 928) / 3));
+  const plot = ok.length > cols * 1.5 ? thin(ok, from, to, cols) : ok;
+  if (plot !== ok) gap = Math.max(gap, 2.5 * (to - from) / cols);
   // Scale to the 99th percentile so one slow outlier doesn't flatten the line.
   const top = niceMax(sorted[Math.floor((sorted.length - 1) * 0.99)] || 0);
   // Metrics can go below zero; latency never does, so its floor stays at 0.
@@ -240,7 +258,7 @@ export function latencyChart(points, from, to, minGap, marks = [], opts = {}) {
 
   let line = '', area = '', seg = null, prev = null;
   const close = () => { if (seg) area += `L${seg.x1},${H}L${seg.x0},${H}Z`; };
-  for (const p of ok) {
+  for (const p of plot) {
     const px = x(p.t).toFixed(1), py = y(p.ms).toFixed(1);
     if (!prev || p.t - prev.t > gap) {
       close();

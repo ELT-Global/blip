@@ -293,7 +293,8 @@ func (sp *apiSpec) docOp(path, method string, o *operation) (docOp, error) {
 	op := docOp{
 		ID: o.OperationID, Method: strings.ToUpper(method), Path: path, Summary: o.Summary,
 		Description: markdown(o.Description),
-		PathHTML: template.HTML(pathParam.ReplaceAllStringFunc(html.EscapeString(path), func(s string) string {
+		// <wbr> after each slash lets a long path wrap between segments.
+		PathHTML: template.HTML(pathParam.ReplaceAllStringFunc(strings.ReplaceAll(html.EscapeString(path), "/", "/<wbr>"), func(s string) string {
 			return `<span class="pp">` + s + `</span>`
 		})),
 	}

@@ -91,13 +91,12 @@ function renderHome(list) {
       h('h1', {}, !list.length ? 'No monitors yet.' : down.length ? `${down.length} of ${list.length} down.`
         : degr.length ? `${degr.length} of ${list.length} degraded.` : 'All systems operational.'),
       h('div', { class: 'muted' }, down.length || degr.length
-        ? [...down, ...degr].map(m => m.name).join(', ')
+        ? [...down, ...degr].slice(0, 6).map(m => m.name).join(', ') + (down.length + degr.length > 6 ? ` and ${down.length + degr.length - 6} more` : '')
         : 'Updated ' + fmt.time(Date.now() / 1000))));
 
   const cards = list.map(m => h('a', { class: 'card mon', href: '/m/' + m.id, 'data-link': true },
     h('div', { class: 'mon-head' },
-      statusDot(m),
-      h('h2', {}, m.name),
+      h('div', { class: 'mon-title' }, statusDot(m), h('h2', {}, m.name)),
       !m.public && h('span', { class: 'pill private' }, 'private'),
       h('span', { class: 'muted' }, m.last && isUp(m.last.code) ? fmt.ms(m.last.ms) : m.last ? codeText(m.last.code) : 'pending'),
       h('span', { class: 'pill', title: '30-day uptime' }, fmt.pct(sum(m.days, 'up'), sum(m.days, 'n')))),
@@ -346,7 +345,7 @@ async function detail(id, v) {
 const stale = m => m.report && m.last && m.report.t < m.last.t;
 
 function fact(value, label, title) {
-  return h('div', { title }, h('b', {}, value), h('span', {}, label));
+  return h('div', { title }, h('b', { class: String(value).length > 12 ? 'long' : '' }, value), h('span', {}, label));
 }
 
 // metricSeries loads the metrics for a chart range: raw values, or hourly

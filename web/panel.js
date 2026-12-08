@@ -106,7 +106,7 @@ async function enroll(token) {
     h('h2', {}, 'Set up ' + info.email),
     h('p', { class: 'muted' }, 'Scan this code with an authenticator app, then enter the 6-digit code it shows.'),
     info.qr && h('img', { class: 'qr', src: 'data:image/svg+xml,' + encodeURIComponent(info.qr), alt: 'QR code for your authenticator app' }),
-    h('label', {}, 'Or enter this key manually', h('input', { readOnly: true, class: 'mono', value: info.secret, onfocus: e => e.target.select() })),
+    h('label', {}, 'Or enter this key manually', h('textarea', { readOnly: true, rows: 2, class: 'mono secret', spellcheck: false, value: info.secret, onfocus: e => e.target.select() })),
     h('label', {}, 'Code', codeInput()),
     err,
     h('button', { class: 'primary', type: 'submit' }, 'Activate account'));
@@ -240,7 +240,7 @@ function revealPush(name, token, title) {
 }
 
 async function monitors(v) {
-  const box = h('div', { class: 'card table-wrap' });
+  const box = h('div', { class: 'card table-wrap' }, h('div', { class: 'empty' }, 'Loading…'));
   const reload = () => load(true).catch(fail);
   content().append(
     h('div', { class: 'section-head' }, h('h1', {}, 'Monitors'),
@@ -257,17 +257,17 @@ async function monitors(v) {
     if (!list.length) {
       return fill(box, h('div', { class: 'empty' }, can('write') ? 'No monitors yet. Create one to start checking.' : 'No monitors yet.'));
     }
-    fill(box, h('table', {},
+    fill(box, h('table', { class: 'dt mons' },
       h('thead', {}, h('tr', {}, ['Status', 'Name', 'Target', 'Every', 'Visibility', 'Last check', ''].map(t => h('th', {}, t)))),
       h('tbody', {}, list.map(m => h('tr', {},
-        h('td', {}, h('span', { class: 'dot ' + state(m.last), title: stateText[state(m.last)] })),
-        h('td', {}, h('a', { href: '/m/' + m.id }, m.name), m.report?.version && h('div', { class: 'muted sub mono' }, m.report.version)),
+        h('td', { class: 'st', 'data-label': 'Status' }, h('span', { class: 'dot ' + state(m.last), title: stateText[state(m.last)] }), h('span', { class: 'st-text' }, stateText[state(m.last)])),
+        h('td', { class: 'main name' }, h('a', { href: '/m/' + m.id, title: m.name }, m.name), m.report?.version && h('div', { class: 'muted sub mono', title: m.report.version }, m.report.version)),
         m.kind === 'push'
-          ? h('td', { class: 'muted' }, 'Push')
-          : h('td', { class: 'url mono', title: m.url }, m.method + ' ' + m.url),
-        h('td', {}, fmt.interval(m.interval)),
-        h('td', {}, h('span', { class: 'pill' + (m.public ? '' : ' private') }, m.public ? 'public' : 'private')),
-        h('td', { class: 'muted' }, m.last ? `${isUp(m.last.code) ? fmt.ms(m.last.ms) : codeText(m.last.code)} · ${fmt.ago(m.last.t)}` : 'pending'),
+          ? h('td', { class: 'muted', 'data-label': 'Target' }, 'Push')
+          : h('td', { class: 'url mono', 'data-label': 'Target', title: m.url }, h('span', {}, m.method + ' ' + m.url)),
+        h('td', { 'data-label': 'Every' }, fmt.interval(m.interval)),
+        h('td', { 'data-label': 'Visibility' }, h('span', { class: 'pill' + (m.public ? '' : ' private') }, m.public ? 'public' : 'private')),
+        h('td', { class: 'muted', 'data-label': 'Last check' }, m.last ? `${isUp(m.last.code) ? fmt.ms(m.last.ms) : codeText(m.last.code)} · ${fmt.ago(m.last.t)}` : 'pending'),
         h('td', { class: 'actions' }, can('write') && [
           h('button', { onclick: () => monitorDialog(m, reload) }, 'Edit'),
           m.kind === 'push' && h('button', {
@@ -304,7 +304,7 @@ async function users(v) {
     h('label', {}, 'Email', h('input', { name: 'email', type: 'email', required: true, placeholder: 'someone@example.com' })),
     h('label', {}, 'Permission', h('select', { name: 'role' }, ['read', 'write', 'root'].map(r => h('option', { value: r }, r[0].toUpperCase() + r.slice(1))))),
     h('button', { class: 'primary', type: 'submit' }, 'Invite user'));
-  const box = h('div', { class: 'card table-wrap' });
+  const box = h('div', { class: 'card table-wrap' }, h('div', { class: 'empty' }, 'Loading…'));
   content().append(h('h1', {}, 'Users'),
     h('div', { class: 'card' }, h('h2', {}, 'Add user'),
       h('p', { class: 'muted' }, 'Read can see private monitors. Write can also manage monitors and add incident notes. Root can also manage users and the database.'),
@@ -328,11 +328,11 @@ async function users(v) {
 
   async function load() {
     const list = await api('/users', { signal: v.abort.signal });
-    fill(box, h('table', {},
+    fill(box, h('table', { class: 'dt users' },
       h('thead', {}, h('tr', {}, ['Email', 'Permission', 'Status', 'Added', ''].map(t => h('th', {}, t)))),
       h('tbody', {}, list.map(u => h('tr', {},
-        h('td', {}, u.email, u.id === me.id && h('span', { class: 'muted' }, ' (you)')),
-        h('td', {}, h('select', {
+        h('td', { class: 'main name' }, h('span', { title: u.email }, u.email, u.id === me.id && h('span', { class: 'muted' }, ' (you)'))),
+        h('td', { 'data-label': 'Permission' }, h('select', {
           'aria-label': 'Permission for ' + u.email,
           onchange: async e => {
             try {
@@ -343,8 +343,8 @@ async function users(v) {
             reload();
           },
         }, ['read', 'write', 'root'].map(r => h('option', { value: r, selected: u.role === r }, r)))),
-        h('td', {}, u.pending ? h('span', { class: 'pill private' }, 'invited') : h('span', { class: 'pill' }, 'active')),
-        h('td', { class: 'muted' }, fmt.date(u.created)),
+        h('td', { 'data-label': 'Status' }, u.pending ? h('span', { class: 'pill private' }, 'invited') : h('span', { class: 'pill' }, 'active')),
+        h('td', { class: 'muted', 'data-label': 'Added' }, fmt.date(u.created)),
         h('td', { class: 'actions' }, h('button', {
           class: 'danger', onclick: async () => {
             if (!confirm(`Remove ${u.email}?`)) return;
@@ -488,7 +488,7 @@ function revealKey(k, title) {
 }
 
 async function apiKeys(v) {
-  const box = h('div', { class: 'card table-wrap' });
+  const box = h('div', { class: 'card table-wrap' }, h('div', { class: 'empty' }, 'Loading…'));
   let monitorsList = [];
   const reload = () => load(true).catch(fail);
   content().append(
@@ -526,17 +526,17 @@ async function apiKeys(v) {
     last = key;
     if (!keys.length) return fill(box, h('div', { class: 'empty' }, 'No API keys yet. Create one to read monitor data from your own tools.'));
     const owners = new Set(keys.map(k => k.owner)).size > 1 || keys.some(k => k.owner !== me.email);
-    fill(box, h('table', { class: 'keys' },
+    fill(box, h('table', { class: 'dt keys' },
       h('thead', {}, h('tr', {}, ['Name', 'Key', 'Last used', 'Access', 'Expires', owners && 'Owner', ''].filter(t => t !== false).map(t => h('th', {}, t)))),
       h('tbody', {}, keys.map(k => h('tr', {},
-        h('td', {}, h('b', { class: 'kname' }, k.name), h('div', { class: 'muted sub' }, 'Created ' + fmt.date(k.created))),
-        h('td', {}, h('code', { class: 'mono keyprefix', title: 'The rest of the key is secret' }, k.prefix + '_••••')),
-        h('td', { class: 'muted' }, k.last_used ? h('span', { title: fmt.dateTime(k.last_used) }, fmt.ago(k.last_used)) : 'Never'),
-        h('td', {}, k.all_monitors ? h('span', { class: 'pill' }, 'All monitors')
+        h('td', { class: 'main name' }, h('b', { class: 'kname', title: k.name }, k.name), h('div', { class: 'muted sub' }, 'Created ' + fmt.date(k.created))),
+        h('td', { 'data-label': 'Key' }, h('code', { class: 'mono keyprefix', title: 'The rest of the key is secret' }, k.prefix + '_••••')),
+        h('td', { class: 'muted', 'data-label': 'Last used' }, k.last_used ? h('span', { title: fmt.dateTime(k.last_used) }, fmt.ago(k.last_used)) : 'Never'),
+        h('td', { 'data-label': 'Access' }, k.all_monitors ? h('span', { class: 'pill' }, 'All monitors')
           : h('span', { class: 'pill private', title: k.monitors.map(name).join(', ') || 'Its monitors were deleted' },
             k.monitors.length === 1 ? name(k.monitors[0]) : k.monitors.length + ' monitors')),
-        h('td', {}, expiry(k)),
-        owners && h('td', { class: 'muted' }, k.owner),
+        h('td', { 'data-label': 'Expires' }, expiry(k)),
+        owners && h('td', { class: 'muted owner', 'data-label': 'Owner', title: k.owner }, h('span', {}, k.owner)),
         h('td', { class: 'actions' },
           act('Rotate', `Rotate "${k.name}"? Its current secret stops working immediately and the expiry restarts.`, async () => {
             revealKey(await api(`/keys/${k.id}/rotate`, { method: 'POST' }), 'API key rotated');
