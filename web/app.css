@@ -371,6 +371,7 @@ details.fields .grid { margin-top: 10px; }
 .side .foot .pill { margin-top: 6px; }
 .side .foot .row { margin-top: 10px; }
 .content { padding: 32px 32px 80px; max-width: 1040px; width: 100%; }
+@media (min-width: 1500px) { .content { max-width: 1360px; } }
 .content > h1 { margin-bottom: 20px; }
 
 /* --- data table --- */
