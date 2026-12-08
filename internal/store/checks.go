@@ -56,10 +56,11 @@ type Bucket struct {
 
 // Record stores a batch of checks in one transaction, updates the hourly
 // rollups, opens or resolves incidents on state changes, and saves health
-// reports and events.
+// reports and events. An incident opens once the monitor's FailAfter checks
+// in a row have failed, and starts at the first of them.
 func (db *DB) Record(ctx context.Context, checks []Check) error {
 	return db.tx(ctx, func(tx *sql.Tx) error {
-		exists, err := tx.Prepare("SELECT 1 FROM monitors WHERE id=?")
+		monitor, err := tx.Prepare("SELECT fail_after FROM monitors WHERE id=?")
 		if err != nil {
 			return err
 		}
@@ -88,6 +89,10 @@ func (db *DB) Record(ctx context.Context, checks []Check) error {
 		if err != nil {
 			return err
 		}
+		recent, err := tx.Prepare("SELECT t, code FROM checks WHERE monitor_id=? AND t<=? ORDER BY t DESC LIMIT ?")
+		if err != nil {
+			return err
+		}
 		report, err := tx.Prepare(`
 			INSERT INTO reports(monitor_id, t, source, body, state) VALUES(?, ?, ?, ?, ?)
 			ON CONFLICT(monitor_id) DO UPDATE SET t=excluded.t, source=excluded.source, body=excluded.body, state=excluded.state
@@ -101,8 +106,8 @@ func (db *DB) Record(ctx context.Context, checks []Check) error {
 		}
 		for _, c := range checks {
 			// Results can outlive their monitor briefly after a delete.
-			var one int
-			if err := exists.QueryRow(c.MonitorID).Scan(&one); errors.Is(err, sql.ErrNoRows) {
+			var failAfter int
+			if err := monitor.QueryRow(c.MonitorID).Scan(&failAfter); errors.Is(err, sql.ErrNoRows) {
 				continue
 			} else if err != nil {
 				return err
@@ -147,16 +152,57 @@ func (db *DB) Record(ctx context.Context, checks []Check) error {
 				}
 			}
 			if up == 1 {
-				_, err = resolve.Exec(c.T, c.MonitorID)
-			} else {
-				_, err = open.Exec(c.MonitorID, c.T, c.Code, c.Err)
+				if _, err := resolve.Exec(c.T, c.MonitorID); err != nil {
+					return err
+				}
+				continue
 			}
+			start, err := failedSince(recent, c, failAfter)
 			if err != nil {
+				return err
+			}
+			if start == 0 {
+				continue // too few failures in a row for an incident yet
+			}
+			if _, err := open.Exec(c.MonitorID, start, c.Code, c.Err); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// failedSince returns when the run of failed checks ending at c began, if it
+// is at least failAfter checks long, or 0 if it is shorter.
+func failedSince(recent *sql.Stmt, c Check, failAfter int) (int64, error) {
+	if failAfter <= 1 {
+		return c.T, nil
+	}
+	rows, err := recent.Query(c.MonitorID, c.T, failAfter)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var start int64
+	n := 0
+	for rows.Next() {
+		var t int64
+		var code int
+		if err := rows.Scan(&t, &code); err != nil {
+			return 0, err
+		}
+		if Up(code) {
+			break
+		}
+		start, n = t, n+1
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if n < failAfter {
+		return 0, nil
+	}
+	return start, nil
 }
 
 // LastCheck returns the most recent check of a monitor.

@@ -9,23 +9,28 @@ import (
 )
 
 // Monitor is an HTTP endpoint checked every Interval seconds. Health says
-// how its response bodies are read.
+// how its response bodies are read. An incident opens once FailAfter checks
+// in a row have failed.
 type Monitor struct {
-	ID       int64         `json:"id"`
-	Name     string        `json:"name"`
-	Method   string        `json:"method"`
-	URL      string        `json:"url"`
-	Interval int           `json:"interval"`
-	Public   bool          `json:"public"`
-	Health   health.Config `json:"health"`
+	ID        int64         `json:"id"`
+	Name      string        `json:"name"`
+	Method    string        `json:"method"`
+	URL       string        `json:"url"`
+	Interval  int           `json:"interval"`
+	Public    bool          `json:"public"`
+	Health    health.Config `json:"health"`
+	FailAfter int           `json:"fail_after"`
 }
 
-const monitorCols = "id, name, method, url, interval, public, health"
+// MaxFailAfter bounds Monitor.FailAfter.
+const MaxFailAfter = 10
+
+const monitorCols = "id, name, method, url, interval, public, health, fail_after"
 
 func scanMonitor(s interface{ Scan(...any) error }) (Monitor, error) {
 	var m Monitor
 	var cfg string
-	err := s.Scan(&m.ID, &m.Name, &m.Method, &m.URL, &m.Interval, &m.Public, &cfg)
+	err := s.Scan(&m.ID, &m.Name, &m.Method, &m.URL, &m.Interval, &m.Public, &cfg, &m.FailAfter)
 	if cfg != "" {
 		json.Unmarshal([]byte(cfg), &m.Health)
 	}
@@ -51,18 +56,21 @@ func configJSON(c health.Config) string {
 // CreateMonitor stores m and returns it with its new ID.
 func (db *DB) CreateMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 	row := db.sql.QueryRowContext(ctx, `
-		INSERT INTO monitors(name, method, url, interval, public, health, created) VALUES(?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO monitors(name, method, url, interval, public, health, fail_after, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING `+monitorCols,
-		m.Name, m.Method, m.URL, m.Interval, m.Public, configJSON(m.Health), time.Now().Unix())
+		m.Name, m.Method, m.URL, m.Interval, m.Public, configJSON(m.Health), failAfter(m.FailAfter), time.Now().Unix())
 	return scanMonitor(row)
 }
 
 // UpdateMonitor replaces the settings of the monitor with m.ID.
 func (db *DB) UpdateMonitor(ctx context.Context, m Monitor) error {
 	return affected(db.sql.ExecContext(ctx,
-		"UPDATE monitors SET name=?, method=?, url=?, interval=?, public=?, health=? WHERE id=?",
-		m.Name, m.Method, m.URL, m.Interval, m.Public, configJSON(m.Health), m.ID))
+		"UPDATE monitors SET name=?, method=?, url=?, interval=?, public=?, health=?, fail_after=? WHERE id=?",
+		m.Name, m.Method, m.URL, m.Interval, m.Public, configJSON(m.Health), failAfter(m.FailAfter), m.ID))
 }
+
+// failAfter treats an unset FailAfter as the default of 1.
+func failAfter(n int) int { return max(1, n) }
 
 // DeleteMonitor removes a monitor and, via cascades, all of its history.
 func (db *DB) DeleteMonitor(ctx context.Context, id int64) error {

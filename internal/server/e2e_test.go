@@ -163,14 +163,15 @@ type user struct {
 type bucket struct{ T, N, Up, Ms int64 }
 
 type monitorView struct {
-	ID       int64
-	Name     string
-	Method   string
-	URL      string
-	Interval int
-	Public   bool
-	Last     *struct{ T, Ms, Code int64 }
-	Days     []bucket
+	ID        int64
+	Name      string
+	Method    string
+	URL       string
+	Interval  int
+	Public    bool
+	FailAfter int `json:"fail_after"`
+	Last      *struct{ T, Ms, Code int64 }
+	Days      []bucket
 }
 
 type incident struct {
@@ -516,12 +517,28 @@ func TestMonitorValidation(t *testing.T) {
 		{"name": "x", "url": e.target, "interval": 90000},
 		{"name": "x", "url": e.target, "interval": 60, "method": "BREW"},
 		{"name": "x", "url": e.target, "interval": 60, "extra": true},
+		{"name": "x", "url": e.target, "interval": 60, "fail_after": -1},
+		{"name": "x", "url": e.target, "interval": 60, "fail_after": 11},
 	} {
 		if got := root.do("POST", "/api/monitors", body, nil); got != 400 {
 			t.Errorf("POST /api/monitors %v = %d, want 400", body, got)
 		}
 	}
 	root.mustDo("PUT", "/api/monitors/999", map[string]any{"name": "x", "url": e.target, "interval": 60}, 404, nil)
+
+	// fail_after defaults to 1 and is kept through edits.
+	var m monitorView
+	root.mustDo("POST", "/api/monitors", map[string]any{"name": "x", "url": e.target, "interval": 3600}, 201, &m)
+	path := fmt.Sprintf("/api/monitors/%d", m.ID)
+	root.mustDo("GET", path, nil, 200, &m)
+	if m.FailAfter != 1 {
+		t.Errorf("default fail_after = %d, want 1", m.FailAfter)
+	}
+	root.mustDo("PUT", path, map[string]any{"name": "x", "url": e.target, "interval": 3600, "fail_after": 3}, 200, nil)
+	root.mustDo("GET", path, nil, 200, &m)
+	if m.FailAfter != 3 {
+		t.Errorf("fail_after after edit = %d, want 3", m.FailAfter)
+	}
 }
 
 func TestEditRestartsChecks(t *testing.T) {

@@ -154,6 +154,9 @@ CREATE TABLE events(
 	to_v       TEXT NOT NULL,
 	PRIMARY KEY(monitor_id, t, kind, instance)
 ) WITHOUT ROWID;
+`, `
+-- How many checks in a row must fail before an incident opens.
+ALTER TABLE monitors ADD COLUMN fail_after INTEGER NOT NULL DEFAULT 1;
 `}
 
 func (db *DB) migrate() error {

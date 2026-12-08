@@ -16,20 +16,21 @@ import (
 // monitorView is a monitor as the UI and API see it. Target details are hidden
 // from anonymous visitors so a public status page doesn't leak internal URLs.
 type monitorView struct {
-	ID       int64          `json:"id"`
-	Name     string         `json:"name"`
-	Method   string         `json:"method,omitempty"`
-	URL      string         `json:"url,omitempty"`
-	Interval int            `json:"interval"`
-	Public   bool           `json:"public"`
-	Health   *health.Config `json:"health,omitempty"`
-	Last     *store.Check   `json:"last"`
-	Report   *store.Report  `json:"report"`
-	Days     []store.Bucket `json:"days"`
+	ID        int64          `json:"id"`
+	Name      string         `json:"name"`
+	Method    string         `json:"method,omitempty"`
+	URL       string         `json:"url,omitempty"`
+	Interval  int            `json:"interval"`
+	Public    bool           `json:"public"`
+	FailAfter int            `json:"fail_after"`
+	Health    *health.Config `json:"health,omitempty"`
+	Last      *store.Check   `json:"last"`
+	Report    *store.Report  `json:"report"`
+	Days      []store.Bucket `json:"days"`
 }
 
 func (s *Server) view(r *http.Request, m store.Monitor, trusted bool, days int) (monitorView, error) {
-	v := monitorView{ID: m.ID, Name: m.Name, Interval: m.Interval, Public: m.Public}
+	v := monitorView{ID: m.ID, Name: m.Name, Interval: m.Interval, Public: m.Public, FailAfter: m.FailAfter}
 	if trusted {
 		v.Method, v.URL, v.Health = m.Method, m.URL, &m.Health
 	}
@@ -220,6 +221,9 @@ func (s *Server) readMonitor(w http.ResponseWriter, r *http.Request) (store.Moni
 	if m.Method == "" {
 		m.Method = "GET"
 	}
+	if m.FailAfter == 0 {
+		m.FailAfter = 1 // left out: the first failure opens an incident, as before
+	}
 	u, err := url.Parse(m.URL)
 	var msg string
 	switch {
@@ -231,6 +235,8 @@ func (s *Server) readMonitor(w http.ResponseWriter, r *http.Request) (store.Moni
 		msg = "url must be an absolute http(s) URL"
 	case m.Interval < s.minInterval || m.Interval > 86400:
 		msg = "interval must be between " + strconv.Itoa(s.minInterval) + " and 86400 seconds"
+	case m.FailAfter < 1 || m.FailAfter > store.MaxFailAfter:
+		msg = "fail_after must be between 1 and " + strconv.Itoa(store.MaxFailAfter)
 	default:
 		if msg = m.Health.Validate(); msg == "" {
 			return m, true

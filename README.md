@@ -8,6 +8,9 @@ plain HTML/CSS/JS status page and admin panel (installable as a PWA).
 - `/m/{id}` shows 90 days of daily blocks. Click a day to see its hours, and
   an hour to see every check, with a latency chart for the same range.
   Incidents open and close automatically; users with write access can add notes.
+  A monitor can wait for several failed checks in a row before opening one, so
+  a single dropped request doesn't page anyone; every failure still counts
+  against uptime.
 - Health bodies are read automatically: the IETF `health+json` draft, Spring
   Boot Actuator, MicroProfile Health, ASP.NET Core, Statuspage, Elasticsearch,
   one-word text bodies and plain JSON with familiar fields. A body saying
@@ -16,7 +19,8 @@ plain HTML/CSS/JS status page and admin panel (installable as a PWA).
   Version changes and restarts are logged as events and marked on the latency
   chart. Each monitor can point at its own fields or turn this off.
 - `/panel` is the admin panel: sign in with email and an authenticator code (TOTP).
-  - **Monitors**: method, URL, frequency (10s to 24h) and public/private visibility.
+  - **Monitors**: method, URL, frequency (10s to 24h), public/private visibility
+    and how many failed checks in a row open an incident.
   - **API**: create read-only API keys, scoped to all monitors or a chosen
     few, that expire after 7 days to a year or never. The list shows when each
     key was last used; keys can be rotated or revoked at any time.

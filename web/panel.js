@@ -140,6 +140,7 @@ const content = () => $('.content');
 // --- monitors ---
 
 const intervals = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 21600, 43200, 86400];
+const failAfters = [1, 2, 3, 5, 10];
 
 // paths are the health fields a monitor can point at: [key, label, example].
 const paths = [
@@ -166,6 +167,9 @@ function monitorDialog(m, onSaved) {
         h('option', { value: '1', selected: m?.public ?? true }, 'Public'),
         h('option', { value: '0', selected: m && !m.public }, 'Private')))),
     h('label', {}, 'URL', h('input', { name: 'url', type: 'url', required: true, value: m?.url || '', placeholder: 'https://example.com/health' })),
+    h('label', {}, 'Open an incident after', h('select', { name: 'fail_after' },
+      (failAfters.includes(m?.fail_after ?? 1) ? failAfters : [...failAfters, m.fail_after].sort((a, b) => a - b)).map(n =>
+        h('option', { value: n, selected: (m?.fail_after ?? 1) === n }, n === 1 ? 'the first failed check' : n + ' failed checks in a row')))),
     h('label', {}, 'Response body', h('select', { name: 'mode' },
       h('option', { value: 'auto', selected: hc.mode !== 'off' }, 'Read health details (status, version, uptime)'),
       h('option', { value: 'off', selected: hc.mode === 'off' }, 'Ignore it'))),
@@ -183,7 +187,7 @@ function monitorDialog(m, onSaved) {
   submitter(form, err, async fd => {
     const health = { mode: fd.get('mode') };
     for (const [k] of paths) if (fd.get('h_' + k).trim()) health[k] = fd.get('h_' + k).trim();
-    const body = { name: fd.get('name'), method: fd.get('method'), url: fd.get('url'), interval: +fd.get('interval'), public: fd.get('public') === '1', health };
+    const body = { name: fd.get('name'), method: fd.get('method'), url: fd.get('url'), interval: +fd.get('interval'), public: fd.get('public') === '1', fail_after: +fd.get('fail_after'), health };
     await api(m ? '/monitors/' + m.id : '/monitors', { method: m ? 'PUT' : 'POST', body });
     dlg.close();
     toast(m ? 'Monitor saved' : 'Monitor created');
